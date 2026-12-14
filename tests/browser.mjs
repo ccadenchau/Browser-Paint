@@ -1,0 +1,753 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { chromium, firefox, webkit } from "playwright";
+import { createServer } from "vite";
+
+const engine = process.env.BROWSER || "chromium";
+const server = await createServer({
+  server: { host: "127.0.0.1", port: 0 },
+  logLevel: "error",
+});
+await server.listen();
+let browser;
+try {
+  const opts = process.env.BROWSER_PATH
+    ? { executablePath: process.env.BROWSER_PATH }
+    : process.env.CHANNEL
+      ? { channel: process.env.CHANNEL }
+      : {};
+  browser = await { chromium, firefox, webkit }[engine].launch(opts);
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 720 },
+  });
+  const errors = [];
+  page.on("pageerror", (e) => {
+    console.error(e);
+    errors.push(e.message);
+  });
+  page.setDefaultTimeout(4500);
+  // Keep tests isolated from the user's real system clipboard.
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "clipboard", { value: undefined }),
+  );
+  await page.goto(server.resolvedUrls.local[0]);
+  await page.locator(".viewport").waitFor();
+  const check = async () => {
+    await page.evaluate(
+      () =>
+        new Promise((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => r())),
+        ),
+    );
+  };
+  await check();
+  const core = await page.evaluate(async () => {
+    const { Editor } = await import("/src/core/editor.ts");
+    const { blank, readPixel, extent, contains, renderRegion } =
+      await import("/src/core/raster.ts");
+    const { flood, combine, pathSelection, outline } =
+      await import("/src/core/selection.ts");
+    const { projectBlob, parseProject } = await import("/src/core/files.ts");
+    const { processImage, filters } = await import("/src/core/filters.ts");
+    const { options, Stroke } = await import("/src/core/drawing.ts");
+    let checks = 0;
+    function eq(result, expected, message) {
+      checks++;
+      if (JSON.stringify(result) !== JSON.stringify(expected))
+        throw Error(
+          message +
+            " " +
+            JSON.stringify(result) +
+            " != " +
+            JSON.stringify(expected),
+        );
+    }
+    const d = new Editor("test", blank(260, 4)),
+      white = [255, 255, 255, 255],
+      red = [255, 0, 0, 255],
+      blue = [0, 0, 255, 255],
+      clear = [0, 0, 0, 0];
+    const at = (x, y = 0) => readPixel(d.active, x, y);
+    eq(at(259), white, "white edge");
+    d.select({ x: 255, y: 0, width: 3, height: 1 });
+    d.fill(red);
+    d.undo();
+    eq(at(255), white, "undo");
+    d.redo();
+    eq(at(256), red, "redo");
+    d.clear();
+    eq(at(256), clear, "transparent");
+    d.undo();
+    d.duplicate();
+    d.fill(blue);
+    d.remove();
+    eq(at(256), red, "duplicate isolation");
+    d.resize(256, 4);
+    d.resize(260, 4);
+    eq(at(256), clear, "resize clipped edge");
+    d.undo();
+    d.undo();
+    eq(at(256), red, "resize undo");
+    d.transform("Rotate 90° clockwise");
+    eq(at(3, 256), red, "rotate");
+    d.undo();
+    d.transform("Flip horizontal");
+    eq(at(4), red, "flip");
+    d.undo();
+    d.transformSelection({ x: 1, y: 1, width: 6, height: 2 });
+    eq(at(6, 2), red, "scaled");
+    eq(at(255), clear, "moved source");
+    d.undo();
+    eq(d.state.selection.x, 255, "selection undo");
+    d.crop();
+    eq([d.state.width, d.state.height], [3, 1], "crop");
+    d.undo();
+    d.select(null);
+    d.resize(520, 8, "nearest");
+    eq(at(511), red, "resample");
+    d.undo();
+    const s = pathSelection(
+      d.state,
+      [
+        { x: 1, y: 0 },
+        { x: 5, y: 0 },
+        { x: 5, y: 4 },
+        { x: 1, y: 4 },
+        { x: 1, y: 0 },
+      ],
+      "lasso",
+    );
+    eq(s, { x: 1, y: 0, width: 4, height: 4 }, "closed lasso");
+    const NativePath2D = window.Path2D;
+    window.Path2D = class {
+      commands = [];
+      moveTo() {
+        this.commands.push("move");
+      }
+      lineTo() {
+        this.commands.push("line");
+      }
+      closePath() {
+        this.commands.push("close");
+      }
+      rect() {
+        this.commands.push("rect");
+      }
+    };
+    try {
+      const traced = outline({
+        x: 0,
+        y: 0,
+        width: 3,
+        height: 3,
+        bits: new Uint8Array([1, 1, 0, 0, 1, 1, 0, 0, 1]),
+      });
+      eq(
+        traced.commands.filter((command) => command === "move").length,
+        1,
+        "lasso outline follows one contour",
+      );
+      eq(
+        traced.commands.filter((command) => command === "close").length,
+        1,
+        "lasso outline closes the contour",
+      );
+    } finally {
+      window.Path2D = NativePath2D;
+    }
+    const diff = combine(s, { x: 2, y: 0, width: 1, height: 3 }, "Subtract");
+    eq(contains(diff, 2, 0), false, "subtract");
+    d.select(diff);
+    d.fill(blue);
+    eq(at(2), white, "mask");
+    eq(at(1), blue, "fill mask");
+    d.select(null);
+    d.fill(red, { x: 10, y: 0, width: 1, height: 4 });
+    eq(
+      flood(d.state, d.active, { x: 0, y: 0 }, 0, false).width,
+      1,
+      "contiguous wand",
+    );
+    eq(
+      flood(d.state, d.active, { x: 0, y: 0 }, 0, true).width,
+      260,
+      "global wand",
+    );
+    d.add();
+    d.fill([0, 0, 0, 255]);
+    d.setLayer(d.active.id, { opacity: 0.5, blend: "multiply" });
+    const first = d.read(true).data[0];
+    eq(Math.abs(first - 128) < 2, true, "opacity composite");
+    const loaded = new Editor(
+      "reopen",
+      parseProject(await projectBlob(d.state).text()),
+    );
+    eq(loaded.active.blend, "multiply", "blend round trip");
+    eq(loaded.read(true).data[0], first, "render round trip");
+    loaded.merge();
+    eq(loaded.state.layers.length, 1, "merge");
+    eq(loaded.read().data[0], first, "merge appearance");
+    loaded.undo();
+    eq(loaded.state.layers.length, 2, "merge undo");
+    const sheet = projectBlob(blank(1024, 600));
+    eq(sheet.size < 1000, true, "compact white background");
+    eq(
+      readPixel(parseProject(await sheet.text()).layers[0], 1023, 599),
+      white,
+      "compact white edge",
+    );
+    const old = JSON.parse(await projectBlob(blank(2, 1, false)).text());
+    old.backgroundColor = white;
+    old.backgroundTransparency = {
+      "0,0": btoa(String.fromCharCode(1) + "\0".repeat(65535)),
+    };
+    const legacy = parseProject(JSON.stringify(old));
+    eq(readPixel(legacy.layers[0], 0, 0), clear, "legacy hole");
+    eq(readPixel(legacy.layers[0], 1, 0), white, "legacy background");
+    old.layers.push(old.layers[0]);
+    let rejected = false;
+    try {
+      parseProject(JSON.stringify(old));
+    } catch {
+      rejected = true;
+    }
+    eq(rejected, true, "invalid duplicate id");
+    const stage = new Editor("paste", blank(5, 5));
+    const canvas = document.createElement("canvas");
+    canvas.width = 8;
+    canvas.height = 8;
+    stage.paste(canvas, 0, 0, true, 8, 8);
+    eq([stage.state.width, stage.state.layers.length], [8, 2], "expand paste");
+    stage.undo();
+    eq(
+      [stage.state.width, stage.state.layers.length],
+      [5, 1],
+      "atomic paste undo",
+    );
+    const pencil = new Editor("stroke", blank(20, 4, false));
+    const stroke = new Stroke(pencil, "pencil", { x: 0, y: 0 }, red, options());
+    stroke.draw({ x: 19, y: 0 });
+    pencil.apply(stroke.patch, "Pencil");
+    for (let x = 0; x < 20; x++)
+      eq(readPixel(pencil.active, x, 0), red, "continuous pencil");
+    const stamp = new Stroke(
+      pencil,
+      "clone",
+      { x: 5, y: 2 },
+      blue,
+      { ...options(), size: 1 },
+      { x: 0, y: 0, layer: pencil.active },
+    );
+    pencil.apply(stamp.patch, "clone");
+    eq(readPixel(pencil.active, 5, 2), red, "clone");
+    for (const [kind, params] of Object.entries(filters)) {
+      const img = pencil.read();
+      const next = processImage(
+        img,
+        kind,
+        params.map((p) => p[3]),
+      );
+      eq(next.data.length, 320, kind);
+    }
+    for (const kind of [
+      "Curves",
+      "Hue / Saturation",
+      "Brightness / Contrast",
+      "Levels",
+    ]) {
+      const img = new ImageData(
+        new Uint8ClampedArray([55, 66, 145, 255, 252, 22, 1, 127]),
+        2,
+        1,
+      );
+      const expected = Array.from(img.data);
+      eq(
+        Array.from(
+          processImage(
+            img,
+            kind,
+            filters[kind].map((p) => p[3]),
+          ).data,
+        ),
+        expected,
+        kind + " neutral",
+      );
+    }
+    return checks;
+  });
+  console.log("Passed " + core + " raster and file checks");
+  const click = async (name) =>
+    page.getByRole("button", { name, exact: true }).first().click();
+  const menu = async (name, item) => {
+    await page.locator("nav").getByText(name, { exact: true }).click();
+    await page.getByRole("menuitem").filter({ hasText: item }).first().click();
+  };
+  const key = (k) => page.keyboard.press(k);
+  const paper = async () => page.locator(".paper").boundingBox();
+  const mouse = page.mouse;
+  async function pt(x, y) {
+    const b = await paper();
+    return [b.x + (x * b.width) / 800, b.y + (y * b.height) / 600];
+  }
+  async function stroke(x, y, toX, toY, button = "left") {
+    await mouse.move(...(await pt(x, y)));
+    await mouse.down({ button });
+    await mouse.move(...(await pt(toX, toY)), { steps: 5 });
+    await mouse.up({ button });
+    await check();
+  }
+  const pixel = async (x, y) => {
+    await check();
+    return page.evaluate(
+      ([x, y]) => {
+        const c = document.querySelector(".viewport"),
+          r = c.getBoundingClientRect(),
+          b = document.querySelector(".paper").getBoundingClientRect();
+        return Array.from(
+          c
+            .getContext("2d")
+            .getImageData(
+              b.x - r.x + (x * b.width) / 800,
+              b.y - r.y + (y * b.height) / 600,
+              1,
+              1,
+            ).data,
+        );
+      },
+      [x, y],
+    );
+  };
+  async function download(keypress) {
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      keypress(),
+    ]);
+    return {
+      buffer: await readFile(await file.path()),
+      name: file.suggestedFilename(),
+    };
+  }
+  const white = [255, 255, 255, 255],
+    black = [25, 29, 38, 255],
+    red = [255, 0, 0, 255];
+  for (const [width, height] of [
+    [390, 844],
+    [1440, 900],
+    [850, 630],
+    [1280, 720],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await check();
+    const p = await paper(),
+      c = await page.locator(".viewport").boundingBox();
+    assert.ok(
+      Math.abs(c.x + c.width / 2 - p.x - p.width / 2) < 2 &&
+        Math.abs(c.y + c.height / 2 - p.y - p.height / 2) < 2,
+      "image must stay centered " + width,
+    );
+    assert.deepEqual(await pixel(256, 256), white, "tile seams");
+  }
+  await stroke(60, 100, 310, 100);
+  assert.deepEqual(await pixel(160, 100), black);
+  await key("Control+z");
+  assert.deepEqual(await pixel(160, 100), white);
+  await key("Control+Shift+z");
+  assert.deepEqual(await pixel(160, 100), black);
+  await page.locator('.palette [title="#FF0000"]').click({ button: "right" });
+  await stroke(60, 200, 310, 200, "right");
+  assert.deepEqual(await pixel(160, 200), red, "right-drag");
+  await click("Eraser");
+  await stroke(60, 300, 310, 300);
+  assert.equal((await pixel(160, 300))[3], 0);
+  await click("Clone Stamp");
+  await page.keyboard.down("Alt");
+  await mouse.click(...(await pt(100, 200)));
+  await page.keyboard.up("Alt");
+  await stroke(100, 400, 140, 400);
+  assert.deepEqual(await pixel(120, 400), red);
+  await click("Rectangle Select");
+  await stroke(80, 70, 250, 120);
+  await menu("Adjustments", "Invert colors");
+  await page.locator("dialog .primary-action:enabled").waitFor();
+  assert.deepEqual(await pixel(150, 100), [230, 226, 217, 255]);
+  await click("Cancel");
+  assert.deepEqual(await pixel(150, 100), black, "cancel preview");
+  await menu("Adjustments", "Invert colors");
+  await click("Apply");
+  assert.deepEqual(await pixel(150, 100), [230, 226, 217, 255]);
+  assert.deepEqual(await pixel(300, 100), black);
+  await key("Control+d");
+  await click("Add layer");
+  await click("Shapes");
+  await page
+    .getByLabel("Shape", { exact: true })
+    .selectOption({ label: "Ellipse" });
+  await page
+    .getByLabel("Style", { exact: true })
+    .selectOption({ label: "Fill" });
+  await stroke(350, 200, 550, 360);
+  assert.deepEqual(await pixel(450, 280), black);
+  await page.getByLabel("Blend mode").selectOption("multiply");
+  await click("Line / Curve");
+  await page
+    .getByLabel("Type", { exact: true })
+    .selectOption({ label: "Curve" });
+  await stroke(400, 400, 600, 410);
+  await click("Finish");
+  assert.deepEqual(await pixel(500, 405), black);
+  await click("Text");
+  await mouse.click(...(await pt(400, 60)));
+  await page.keyboard.type("BPaint");
+  await key("Shift+Enter");
+  await page.keyboard.type("test");
+  await key("Enter");
+  assert.equal(await page.locator("textarea").count(), 0);
+  const saved = await download(() => key("Control+s"));
+  assert.equal(JSON.parse(saved.buffer).layers.at(-1).blend, "multiply");
+  assert.equal(await page.locator(".tab.active i").count(), 0);
+  const png = await download(() => key("Control+Shift+s"));
+  assert.equal(png.buffer.readUInt32BE(16), 800);
+  const exported = await page.evaluate(async (b64) => {
+    const c = document.createElement("canvas");
+    c.width = 800;
+    c.height = 600;
+    const ctx = c.getContext("2d"),
+      img = new Image();
+    img.src = "data:image/png;base64," + b64;
+    await img.decode();
+    ctx.drawImage(img, 0, 0);
+    return [
+      ctx.getImageData(160, 300, 1, 1).data[3],
+      Array.from(ctx.getImageData(150, 200, 1, 1).data),
+    ];
+  }, png.buffer.toString("base64"));
+  assert.deepEqual(exported, [0, red]);
+  await page
+    .locator("#image-file")
+    .setInputFiles({ ...saved, mimeType: "application/json" });
+  await page.waitForFunction(
+    () => document.querySelectorAll(".tab").length === 2,
+  );
+  assert.deepEqual(await pixel(150, 200), red);
+  await menu("Image", "Resize image");
+  await page.locator("#resize-width").fill("400");
+  await click("Resize");
+  assert.equal(
+    await page.locator(".tab.active small").textContent(),
+    "400 × 300",
+  );
+  await key("Control+z");
+  assert.equal(
+    await page.locator(".tab.active small").textContent(),
+    "800 × 600",
+  );
+  await key("Control+a");
+  await key("Control+c");
+  await key("Control+v");
+  await page.locator(".finish").waitFor();
+  await key("Escape");
+  await menu("File", "New image");
+  await page.locator("#new-width").fill("40");
+  await page.locator("#new-height").fill("50");
+  await click("Create image");
+  assert.equal(
+    await page.locator(".tab.active small").textContent(),
+    "40 × 50",
+  );
+  await key("Control+v");
+  await click("Fit to canvas");
+  await click("Finish");
+  await click("Export");
+  await page.locator("dialog select").selectOption("jpeg");
+  const jpg = await download(() =>
+    page.locator("dialog .primary-action").click(),
+  );
+  assert.equal(jpg.buffer.readUInt16BE(), 0xffd8);
+  await page.locator(".doc-name").first().click();
+  await key("Control+d");
+  await click("Add layer");
+  await click("Paint Bucket");
+  await mouse.click(...(await pt(180, 220)));
+  assert.deepEqual(await pixel(180, 220), black);
+  await click("Color Picker");
+  await mouse.click(...(await pt(180, 220)));
+  assert.equal(await page.getByLabel("Hex color").inputValue(), "#191D26");
+  await click("Magic Wand");
+  await mouse.click(...(await pt(180, 220)));
+  await check();
+  assert.ok(
+    (await page.locator(".status").textContent()).includes(
+      "Selection 800 × 600",
+    ),
+  );
+  await key("Control+d");
+  await click("Gradient");
+  await stroke(80, 100, 300, 100);
+  assert.deepEqual(await pixel(600, 200), red);
+  await click("Recolor");
+  await stroke(420, 220, 530, 220);
+  assert.deepEqual(await pixel(460, 220), black);
+  await key("Control+z");
+  assert.deepEqual(await pixel(460, 220), red);
+  await click("Pencil");
+  await stroke(420, 250, 510, 250);
+  await click("Ellipse Select");
+  await stroke(320, 200, 510, 360);
+  await key("Delete");
+  assert.equal((await pixel(460, 280))[0], black[0]);
+  assert.deepEqual(await pixel(325, 205), red);
+  await click("Move Selection");
+  await stroke(420, 270, 500, 270);
+  await click("Move Selected Pixels");
+  await stroke(480, 270, 580, 270);
+  await key("Control+d");
+  await key("1");
+  await check();
+  await click("Lasso Select");
+  await mouse.move(...(await pt(140, 140)));
+  await mouse.down();
+  for (const p of [
+    [270, 140],
+    [270, 270],
+    [140, 270],
+    [140, 140],
+  ])
+    await mouse.move(...(await pt(...p)));
+  await mouse.up();
+  await check();
+  assert.match(
+    await page.locator(".status").textContent(),
+    /Selection 130 × 130/,
+  );
+  await key("Control+d");
+  await click("Zoom");
+  const start = await paper();
+  await mouse.click(...(await pt(400, 300)));
+  await check();
+  assert.ok((await paper()).width > start.width);
+  await click("Pan");
+  const before = await paper();
+  await stroke(320, 300, 400, 300);
+  assert.ok((await paper()).x > before.x);
+  await key("0");
+  await check();
+  await click("Duplicate layer");
+  await click("Merge layer down");
+  await page
+    .locator('.layer-row.active button[title="Toggle visibility"]')
+    .click();
+  await click("Undo");
+  await page.locator('.layer-row.active button[title="Rename layer"]').click();
+  await page.locator("dialog input").fill("Top layer");
+  await click("Save name");
+  assert.equal(
+    await page.locator(".layer-row.active .layer-name").textContent(),
+    "Top layer",
+  );
+  await menu("Effects", "Gaussian blur");
+  await click("Apply");
+  await menu("Image", "Canvas size");
+  await page.locator("#resize-height").fill("800");
+  await click("Resize");
+  assert.equal(
+    await page.locator(".tab.active small").textContent(),
+    "800 × 800",
+  );
+  await page
+    .locator(".history-list button")
+    .filter({ hasText: "Gaussian blur" })
+    .click();
+  assert.equal(
+    await page.locator(".tab.active small").textContent(),
+    "800 × 600",
+  );
+  await page.locator(".tab").last().locator(".doc-name").click();
+  await key("Control+v");
+  await click("Expand canvas");
+  await key("Escape");
+  assert.equal(
+    await page.locator(".tab.active small").textContent(),
+    "40 × 50",
+  );
+  const features = await browser.newPage({
+    viewport: { width: 1280, height: 720 },
+  });
+  await features.goto(server.resolvedUrls.local[0]);
+  await features.locator(".viewport").waitFor();
+  assert.equal(
+    await features
+      .locator('button[aria-label="Pixel grid"]')
+      .getAttribute("aria-pressed"),
+    "true",
+  );
+  await features.locator('.tool-button[aria-label="Gradient"]').hover();
+  assert.equal(await features.getByRole("tooltip").textContent(), "Gradient");
+  assert.equal(
+    await features.locator(".panel-dock.bottom-left .color-panel").count(),
+    1,
+  );
+  assert.equal(
+    await features.locator(".panel-dock.top-right .history-panel").count(),
+    1,
+  );
+  assert.equal(
+    await features.locator(".panel-dock.bottom-right .layer-panel").count(),
+    1,
+  );
+  await features.getByRole("button", { name: "Edit secondary color" }).click();
+  assert.equal(await features.getByLabel("Hex color").inputValue(), "#FFFFFF");
+  await features.getByRole("button", { name: "Edit primary color" }).click();
+  assert.equal(await features.getByLabel("Hex color").inputValue(), "#191D26");
+  const panelTitle = features.locator(
+    ".panel-dock.bottom-left .color-panel .panel-title",
+  );
+  const titleBox = await panelTitle.boundingBox();
+  const canvasBox = await features.locator(".canvas-area").boundingBox();
+  const panelBox = await features.locator(".color-panel").boundingBox();
+  await features.mouse.move(titleBox.x + 40, titleBox.y + 15);
+  await features.mouse.down();
+  await features.mouse.move(canvasBox.x + 45, canvasBox.y + 45, { steps: 6 });
+  const draggingBox = await features.locator(".color-panel").boundingBox();
+  assert.ok(
+    Math.abs(draggingBox.width - panelBox.width) < 2,
+    "panel width stays fixed while dragging",
+  );
+  assert.ok(draggingBox.y < panelBox.y - 100, "panel follows the pointer");
+  await features.mouse.up();
+  assert.equal(
+    await features.locator(".panel-dock.top-left .color-panel").count(),
+    1,
+  );
+  assert.equal(
+    await features
+      .locator(".color-panel .panel-title")
+      .getAttribute("aria-expanded"),
+    "true",
+  );
+  await features.locator('.tool-button[aria-label="Gradient"]').click();
+  const imageBox = await features.locator(".paper").boundingBox();
+  const imagePoint = (x, y) => [
+    imageBox.x + (x * imageBox.width) / 800,
+    imageBox.y + (y * imageBox.height) / 600,
+  ];
+  const colorAt = async (x, y) =>
+    features.evaluate(
+      ([x, y]) => {
+        const canvas = document.querySelector(".viewport"),
+          paper = document.querySelector(".paper");
+        const c = canvas.getBoundingClientRect(),
+          p = paper.getBoundingClientRect();
+        return Array.from(
+          canvas
+            .getContext("2d")
+            .getImageData(
+              p.x - c.x + (x * p.width) / 800,
+              p.y - c.y + (y * p.height) / 600,
+              1,
+              1,
+            ).data,
+        );
+      },
+      [x, y],
+    );
+  await features.mouse.move(...imagePoint(200, 200));
+  await features.mouse.down();
+  await features.mouse.move(...imagePoint(300, 200), { steps: 5 });
+  await features.mouse.up();
+  await features.getByRole("button", { name: "Finish" }).waitFor();
+  const beforeGradient = await colorAt(400, 220);
+  await features.mouse.move(...imagePoint(300, 200));
+  await features.mouse.down();
+  await features.mouse.move(...imagePoint(200, 300), { steps: 5 });
+  await features.mouse.up();
+  await features.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  const afterGradient = await colorAt(400, 220);
+  assert.ok(
+    afterGradient[0] < beforeGradient[0] - 50,
+    "moving a gradient dot updates the preview",
+  );
+  await features.getByRole("button", { name: "Finish" }).click();
+  assert.equal(
+    await features.getByRole("button", { name: "Finish" }).count(),
+    0,
+  );
+  assert.equal(
+    await features.locator(".brand-name").innerText(),
+    "paint.net\n(browser)",
+  );
+  assert.equal(await features.locator(".menu-heading-icon svg").count(), 0);
+  await features.getByRole("button", { name: "Effects", exact: true }).click();
+  assert.equal(
+    await features.locator(".dropdown .menu-item-icon svg").count(),
+    await features.locator(".dropdown [role=menuitem]").count(),
+  );
+  assert.equal(
+    await features
+      .locator(".dropdown .menu-artwork")
+      .first()
+      .evaluate((el) => getComputedStyle(el).width),
+    "12px",
+  );
+  assert.ok(
+    await features.locator(".dropdown .menu-artwork linearGradient").count(),
+  );
+  await features.getByRole("menuitem", { name: /Gaussian blur/ }).click();
+  await features.locator("dialog").waitFor({ state: "visible" });
+  const dialogBox = await features.locator("dialog").boundingBox();
+  assert.ok(
+    Math.abs(dialogBox.x + dialogBox.width / 2 - 640) < 3,
+    "filter opens centered horizontally",
+  );
+  assert.ok(
+    Math.abs(dialogBox.y + dialogBox.height / 2 - 360) < 3,
+    "filter opens centered vertically",
+  );
+  await features.mouse.move(dialogBox.x + 80, dialogBox.y + 22);
+  await features.mouse.down();
+  await features.mouse.move(dialogBox.x + 130, dialogBox.y + 72, { steps: 4 });
+  await features.mouse.up();
+  const movedDialog = await features.locator("dialog").boundingBox();
+  assert.ok(
+    movedDialog.x > dialogBox.x + 35 && movedDialog.y > dialogBox.y + 35,
+    "dialog title bar drags",
+  );
+  await features.getByRole("button", { name: "Close" }).click();
+  await features.locator('button[aria-label="Undo"]').click();
+  await features.locator('.tool-button[aria-label="Pencil"]').click();
+  await features.mouse.move(...imagePoint(500, 400));
+  await features.mouse.down();
+  await features.mouse.move(...imagePoint(520, 400), { steps: 4 });
+  await features.mouse.up();
+  await features.locator('.tool-button[aria-label="Lasso Select"]').click();
+  await features.mouse.move(...imagePoint(480, 380));
+  await features.mouse.down();
+  for (const p of [
+    [540, 380],
+    [540, 420],
+    [480, 420],
+    [480, 380],
+  ])
+    await features.mouse.move(...imagePoint(...p));
+  await features.mouse.up();
+  await features.mouse.move(...imagePoint(505, 400));
+  await features.mouse.down();
+  await features.mouse.move(...imagePoint(565, 450), { steps: 5 });
+  await features.mouse.up();
+  assert.equal((await colorAt(510, 400))[3], 0, "lasso move clears the source");
+  assert.deepEqual(
+    (await colorAt(570, 450)).slice(0, 3),
+    [25, 29, 38],
+    "lasso moves selected pixels",
+  );
+  await features.close();
+  assert.deepEqual(errors, []);
+  console.log(engine + " editor workflows passed");
+} finally {
+  await browser?.close();
+  await server.close();
+}
