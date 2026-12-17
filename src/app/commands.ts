@@ -126,12 +126,7 @@ export function commands(app: Workspace) {
         },
         "Ctrl+A",
       ),
-      item(
-        "Deselect",
-        () => d.select(null, "Replace", "Deselect"),
-        "Ctrl+D",
-        !s.selection,
-      ),
+      item("Deselect", app.deselect, "Ctrl+D", !s.selection),
       item("Invert selection", () => d.invert(), "Ctrl+I"),
     ],
     View: [
@@ -290,7 +285,7 @@ export function shortcuts(a: Workspace, e: KeyboardEvent) {
     e.preventDefault();
     if (a.menu) a.menu = null;
     else if (a.draft || a.drag) a.cancel();
-    else a.doc.select(null, "Replace", "Deselect");
+    else a.deselect();
     a.update();
     return;
   }
@@ -347,7 +342,7 @@ export function shortcuts(a: Workspace, e: KeyboardEvent) {
     e.preventDefault();
     if (a.draft) a.run(a.finish);
     else {
-      a.doc.select(null, "Replace", "Deselect");
+      a.deselect();
       a.update();
     }
     return;

@@ -173,6 +173,28 @@ try {
       260,
       "global wand",
     );
+    const shades = new Editor("shades", blank(5, 1));
+    shades.fill([220, 220, 220, 255], { x: 1, y: 0, width: 1, height: 1 });
+    shades.fill(blue, { x: 2, y: 0, width: 1, height: 1 });
+    shades.select(extent(shades.state));
+    const refine = shades.selectWithWand({ x: 0, y: 0 }, true, "Subtract", 0);
+    const selected = () =>
+      [0, 1, 2, 3, 4].filter((x) => contains(shades.state.selection, x, 0));
+    eq(selected(), [1, 2], "global wand subtracts disconnected whites");
+    refine(20);
+    eq(selected(), [2], "raising tolerance subtracts near whites too");
+    refine(5);
+    eq(
+      selected(),
+      [1, 2],
+      "lowering tolerance restores the original selection's gray pixel",
+    );
+    shades.undo();
+    eq(
+      shades.state.selection,
+      extent(shades.state),
+      "one undo restores the original mask",
+    );
     d.add();
     d.fill([0, 0, 0, 255]);
     d.setLayer(d.active.id, { opacity: 0.5, blend: "multiply" });
@@ -278,6 +300,10 @@ try {
   console.log("Passed " + core + " raster and file checks");
   const click = async (name) =>
     page.getByRole("button", { name, exact: true }).first().click();
+  const selectMenu = async (name, option) => {
+    await page.getByRole("button", { name, exact: true }).click();
+    await page.getByRole("option", { name: option, exact: true }).click();
+  };
   const menu = async (name, item) => {
     await page.locator("nav").getByText(name, { exact: true }).click();
     await page.getByRole("menuitem").filter({ hasText: item }).first().click();
@@ -379,19 +405,45 @@ try {
   await key("Control+d");
   await click("Add layer");
   await click("Shapes");
-  await page
-    .getByLabel("Shape", { exact: true })
-    .selectOption({ label: "Ellipse" });
-  await page
-    .getByLabel("Style", { exact: true })
-    .selectOption({ label: "Fill" });
+  await page.getByRole("button", { name: "Shape", exact: true }).click();
+  assert.equal(
+    await page
+      .locator('[role="listbox"][aria-label="Shape"] .shape-preview')
+      .count(),
+    8,
+  );
+  const shapeIconPositions = await page
+    .locator('[role="listbox"][aria-label="Shape"] .shape-preview')
+    .evaluateAll((icons) =>
+      icons.map((icon) => icon.getBoundingClientRect().left),
+    );
+  assert.ok(
+    shapeIconPositions.every((x) => Math.abs(x - shapeIconPositions[0]) < 1),
+    "shape menu icons share a column",
+  );
+  await key("Escape");
+  await selectMenu("Shape", "Ellipse");
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Shape", exact: true })
+      .locator(".shape-preview")
+      .count(),
+    1,
+  );
+  await selectMenu("Style", "Fill");
   await stroke(350, 200, 550, 360);
   assert.deepEqual(await pixel(450, 280), black);
-  await page.getByLabel("Blend mode").selectOption("multiply");
+  await page.getByRole("button", { name: "Blend mode" }).focus();
+  await key("ArrowDown");
+  await page.getByRole("listbox", { name: "Blend mode" }).waitFor();
+  await key("Escape");
+  assert.equal(
+    await page.getByRole("listbox", { name: "Blend mode" }).count(),
+    0,
+  );
+  await selectMenu("Blend mode", "Multiply");
   await click("Line / Curve");
-  await page
-    .getByLabel("Type", { exact: true })
-    .selectOption({ label: "Curve" });
+  await selectMenu("Type", "Curve");
   await stroke(400, 400, 600, 410);
   await click("Finish");
   assert.deepEqual(await pixel(500, 405), black);
@@ -458,7 +510,7 @@ try {
   await click("Fit to canvas");
   await click("Finish");
   await click("Export");
-  await page.locator("dialog select").selectOption("jpeg");
+  await selectMenu("Format", "JPEG");
   const jpg = await download(() =>
     page.locator("dialog .primary-action").click(),
   );
@@ -680,22 +732,50 @@ try {
     await features.locator(".brand-name").innerText(),
     "paint.net\n(browser)",
   );
-  assert.equal(await features.locator(".menu-heading-icon svg").count(), 0);
+  assert.equal(await features.locator(".menu > button svg").count(), 0);
+  for (const heading of await features.locator(".menu > button").all()) {
+    await heading.click();
+    const missing = await features.getByRole("menuitem").evaluateAll((items) =>
+      items
+        .filter((item) => {
+          const svg = item.querySelector(".menu-artwork");
+          if (!svg || svg.getBoundingClientRect().width !== 12) return true;
+          const colors = new Set(
+            [...svg.querySelectorAll("path,rect,circle")].flatMap((part) => [
+              getComputedStyle(part).fill,
+              getComputedStyle(part).stroke,
+            ]),
+          );
+          colors.delete("none");
+          return colors.size < 2;
+        })
+        .map((item) => item.innerText),
+    );
+    assert.deepEqual(
+      missing,
+      [],
+      "each menu command has a small multicolor icon",
+    );
+    await features.keyboard.press("Escape");
+  }
+  await features.getByRole("button", { name: "File", exact: true }).click();
+  await features.getByRole("button", { name: "Edit", exact: true }).hover();
+  assert.equal(
+    await features.getByRole("menuitem", { name: "Cut" }).count(),
+    1,
+  );
+  const cutBox = await features
+    .getByRole("menuitem", { name: "Cut" })
+    .boundingBox();
+  await features.mouse.move(
+    cutBox.x + cutBox.width / 2,
+    cutBox.y + cutBox.height / 2,
+    { steps: 8 },
+  );
+  assert.equal(await features.locator(".dropdown").count(), 1);
+  await features.mouse.move(620, 400);
+  assert.equal(await features.locator(".dropdown").count(), 0);
   await features.getByRole("button", { name: "Effects", exact: true }).click();
-  assert.equal(
-    await features.locator(".dropdown .menu-item-icon svg").count(),
-    await features.locator(".dropdown [role=menuitem]").count(),
-  );
-  assert.equal(
-    await features
-      .locator(".dropdown .menu-artwork")
-      .first()
-      .evaluate((el) => getComputedStyle(el).width),
-    "12px",
-  );
-  assert.ok(
-    await features.locator(".dropdown .menu-artwork linearGradient").count(),
-  );
   await features.getByRole("menuitem", { name: /Gaussian blur/ }).click();
   await features.locator("dialog").waitFor({ state: "visible" });
   const dialogBox = await features.locator("dialog").boundingBox();
@@ -743,6 +823,51 @@ try {
     (await colorAt(570, 450)).slice(0, 3),
     [25, 29, 38],
     "lasso moves selected pixels",
+  );
+  await features.keyboard.press("Control+d");
+  await features.locator('.tool-button[aria-label="Magic Wand"]').click();
+  await features.mouse.click(...imagePoint(510, 400));
+  const selectionSize = () =>
+    features
+      .locator(".status")
+      .getByText(/^Selection/)
+      .textContent();
+  const initialSize = await selectionSize();
+  assert.notEqual(initialSize, "Selection 800 × 600");
+  const historyCount = await features.locator(".history-list button").count();
+  const tolerance = features.getByRole("slider", { name: "Tolerance" });
+  await tolerance.press("End");
+  assert.equal(await selectionSize(), "Selection 800 × 600");
+  await features.getByLabel("Tolerance value").fill("0");
+  assert.equal(
+    await selectionSize(),
+    initialSize,
+    "typing tolerance shrinks the selection before blur",
+  );
+  await tolerance.press("End");
+  assert.equal(
+    await features.locator(".history-list button").count(),
+    historyCount,
+  );
+  await features.keyboard.press("Control+z");
+  assert.equal(
+    await features
+      .locator(".status")
+      .getByText(/^Selection/)
+      .count(),
+    0,
+  );
+  await features.keyboard.press("Control+y");
+  assert.equal(await selectionSize(), "Selection 800 × 600");
+  await features.keyboard.press("Control+d");
+  await tolerance.press("Home");
+  assert.equal(
+    await features
+      .locator(".status")
+      .getByText(/^Selection/)
+      .count(),
+    0,
+    "deselect ends live refinement",
   );
   await features.close();
   assert.deepEqual(errors, []);

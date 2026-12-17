@@ -119,6 +119,17 @@ export function flood(
   global: boolean,
   restrict = false,
 ) {
+  return prepareFlood(doc, layer, p, global, restrict)(tolerance);
+}
+
+// Keep the sampled pixels and work buffers for the lifetime of one wand click.
+export function prepareFlood(
+  doc: DocumentState,
+  layer: Layer,
+  p: Point,
+  global: boolean,
+  restrict = false,
+) {
   const { width: w, height: h } = doc,
     n = w * h;
   if (n > 12_000_000)
@@ -126,8 +137,9 @@ export function flood(
   const pixels = readRegion(layer, extent(doc)).data,
     seed = Math.floor(p.y) * w + Math.floor(p.x),
     t = seed * 4;
-  const bits = new Uint8Array(n);
-  function matches(id: number) {
+  const queue = new Int32Array(global ? 0 : n),
+    seen = new Uint8Array(global ? 0 : n);
+  function matches(id: number, tolerance: number) {
     if (restrict && !contains(doc.selection, id % w, Math.floor(id / w)))
       return false;
     const j = id * 4;
@@ -137,31 +149,34 @@ export function flood(
       if (Math.abs(pixels[j + c] - pixels[t + c]) > tolerance) return false;
     return true;
   }
-  if (global) {
-    for (let i = 0; i < n; i++) bits[i] = Number(matches(i));
-  } else {
-    const queue = new Int32Array(n),
-      seen = new Uint8Array(n);
-    let head = 0,
-      tail = 0;
-    const push = (id: number) => {
-      if (!seen[id]) {
-        seen[id] = 1;
-        queue[tail++] = id;
+  return (tolerance: number) => {
+    if (tolerance === 255 && !restrict) return extent(doc);
+    const bits = new Uint8Array(n);
+    if (global) {
+      for (let i = 0; i < n; i++) bits[i] = Number(matches(i, tolerance));
+    } else {
+      seen.fill(0);
+      let head = 0,
+        tail = 0;
+      const push = (id: number) => {
+        if (!seen[id]) {
+          seen[id] = 1;
+          queue[tail++] = id;
+        }
+      };
+      push(seed);
+      while (head < tail) {
+        const i = queue[head++];
+        if (!matches(i, tolerance)) continue;
+        bits[i] = 1;
+        if (i % w) push(i - 1);
+        if (i % w < w - 1) push(i + 1);
+        if (i >= w) push(i - w);
+        if (i < n - w) push(i + w);
       }
-    };
-    push(seed);
-    while (head < tail) {
-      const i = queue[head++];
-      if (!matches(i)) continue;
-      bits[i] = 1;
-      if (i % w) push(i - 1);
-      if (i % w < w - 1) push(i + 1);
-      if (i >= w) push(i - w);
-      if (i < n - w) push(i + w);
     }
-  }
-  return trim(extent(doc), bits);
+    return trim(extent(doc), bits);
+  };
 }
 const paths = new WeakMap<NonNullable<Selection>, Path2D>();
 export function outline(s: NonNullable<Selection>) {

@@ -15,10 +15,11 @@ import {
   type Bounds,
   type DocumentState,
   type Layer,
+  type Point,
   type Selection,
   type RGBA,
 } from "./raster";
-import { combine, trim, type Combine } from "./selection";
+import { combine, prepareFlood, trim, type Combine } from "./selection";
 
 type Snapshot = DocumentState & { version: number };
 type Change = {
@@ -120,6 +121,30 @@ export class Editor {
   select(s: Selection, mode: Combine = "Replace", label = "Select") {
     const selection = combine(this.state.selection, s, mode);
     if (selection !== this.state.selection) this.commit(label, { selection });
+  }
+  selectWithWand(
+    point: Point,
+    global: boolean,
+    mode: Combine,
+    tolerance: number,
+  ) {
+    const before = this.state,
+      match = prepareFlood(before, this.active, point, global);
+    let current = before;
+    const refine = (value: number) => {
+      if (this.state !== current) return;
+      const selection = combine(
+        before.selection,
+        match(Math.round(value * 2.55)),
+        mode,
+      );
+      // Replace only this click's history entry, always combining with its original mask.
+      if (current !== before) this.undo();
+      this.commit("Magic wand", { selection });
+      current = this.state;
+    };
+    refine(tolerance);
+    return refine;
   }
   invert() {
     const all = extent(this.state);

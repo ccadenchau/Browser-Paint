@@ -97,6 +97,7 @@ export class Workspace {
   pendingPaste?: { canvas: HTMLCanvasElement; newLayer: boolean };
   curve?: Figure;
   gradient?: Figure;
+  private refineWand?: (tolerance: number) => void;
   clone?: Source;
   private clipboard?: HTMLCanvasElement;
   selectionClipboard: Selection = null;
@@ -141,6 +142,15 @@ export class Workspace {
   get ink() {
     return this.opt[this.target];
   }
+  setTolerance = (value: number) => {
+    if (value === this.opt.tolerance) return;
+    this.opt.tolerance = value;
+    if (this.tool === "wand") this.refineWand?.(value);
+  };
+  deselect = () => {
+    this.refineWand = undefined;
+    this.doc.select(null, "Replace", "Deselect");
+  };
   update = () => {
     this.refresh();
     this.draw();
@@ -434,6 +444,7 @@ export class Workspace {
     this.dismiss();
   };
   cancel = () => {
+    this.refineWand = undefined;
     const resized = this.paste?.expand;
     this.drag = undefined;
     this.text = undefined;
@@ -633,17 +644,25 @@ export class Workspace {
       if (!d.active.visible && !this.selectionTool && tool !== "eyedropper")
         throw Error("Show the active layer before drawing on it.");
       const ink = rgba(reverse ? o.secondary : o.primary);
-      if (tool === "wand" || tool === "bucket") {
+      if (tool === "wand") {
+        this.refineWand = d.selectWithWand(
+          p,
+          o.global || e.shiftKey,
+          mode,
+          o.tolerance,
+        );
+        return;
+      }
+      if (tool === "bucket") {
         const s = flood(
           d.state,
           d.active,
           p,
           Math.round(o.tolerance * 2.55),
           o.global || e.shiftKey,
-          tool === "bucket",
+          true,
         );
-        if (tool === "wand") d.select(s, mode, "Magic wand");
-        else if (s) d.fill(ink, s, "Paint bucket");
+        if (s) d.fill(ink, s, "Paint bucket");
         return;
       }
       if (tool === "eyedropper") {

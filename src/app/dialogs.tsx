@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { filters } from "../core/filters";
 import { Patch, readRegion } from "../core/raster";
 import { tools } from "./icons";
+import { Select } from "./select";
 import type { Workspace } from "./workspace";
 type Props = { a: Workspace };
 function Size({ a }: Props) {
@@ -88,13 +89,15 @@ function Size({ a }: Props) {
       {create ? (
         <label>
           Background
-          <select
+          <Select
+            label="Background"
             value={white ? "white" : "transparent"}
-            onChange={(e) => setWhite(e.currentTarget.value === "white")}
-          >
-            <option value="white">White</option>
-            <option value="transparent">Transparent</option>
-          </select>
+            onChange={(value) => setWhite(value === "white")}
+            options={[
+              { value: "white", label: "White" },
+              { value: "transparent", label: "Transparent" },
+            ]}
+          />
         </label>
       ) : resize ? (
         <>
@@ -111,13 +114,15 @@ function Size({ a }: Props) {
           </label>
           <label>
             Resampling
-            <select
+            <Select
+              label="Resampling"
               value={smooth ? "smooth" : "nearest"}
-              onChange={(e) => setSmooth(e.currentTarget.value === "smooth")}
-            >
-              <option value="smooth">Smooth</option>
-              <option value="nearest">Nearest neighbor</option>
-            </select>
+              onChange={(value) => setSmooth(value === "smooth")}
+              options={[
+                { value: "smooth", label: "Smooth" },
+                { value: "nearest", label: "Nearest neighbor" },
+              ]}
+            />
           </label>
         </>
       ) : (
@@ -423,14 +428,16 @@ function Other({ a }: Props) {
         <>
           <label>
             Format
-            <select
+            <Select
+              label="Format"
               value={format}
-              onChange={(e) => setFormat(e.currentTarget.value)}
-            >
-              <option value="png">PNG</option>
-              <option value="jpeg">JPEG</option>
-              <option value="webp">WebP</option>
-            </select>
+              onChange={setFormat}
+              options={[
+                { value: "png", label: "PNG" },
+                { value: "jpeg", label: "JPEG" },
+                { value: "webp", label: "WebP" },
+              ]}
+            />
           </label>
           {format !== "png" && (
             <label>

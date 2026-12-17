@@ -21,6 +21,7 @@ import {
 import { blends, drawLayer, type Layer } from "../core/raster";
 import type { Workspace } from "./workspace";
 import { commands, invoke } from "./commands";
+import { Select } from "./select";
 
 export function Icon({ icon }: { icon: IconDefinition }) {
   const [width, height, , , path] = icon.icon;
@@ -183,21 +184,21 @@ function Layers({ a }: Props) {
   return (
     <>
       <div class="layer-props">
-        <select
-          aria-label="Blend mode"
+        <Select
+          label="Blend mode"
           value={l.blend}
-          onChange={(e) => {
+          options={Object.entries(blends).map(([value, label]) => ({
+            value,
+            label,
+          }))}
+          onChange={(value) => {
             a.finish();
             d.setLayer(l.id, {
-              blend: e.currentTarget.value as Layer["blend"],
+              blend: value as Layer["blend"],
             });
             a.update();
           }}
-        >
-          {Object.entries(blends).map(([v, label]) => (
-            <option value={v}>{label}</option>
-          ))}
-        </select>
+        />
         <label>
           Opacity{" "}
           <input

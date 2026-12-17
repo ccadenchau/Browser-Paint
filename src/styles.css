@@ -16,6 +16,26 @@
 }
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: #9aabbe #edf2f8;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-track {
+  background: #edf2f8;
+}
+*::-webkit-scrollbar-thumb {
+  background: #9aabbe;
+  border: 2px solid #edf2f8;
+  border-radius: 8px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: #758ca6;
+}
+*::-webkit-scrollbar-corner {
+  background: #edf2f8;
 }
 body {
   margin: 0;
@@ -75,6 +95,71 @@ input:not([type="range"], [type="checkbox"]) {
   padding: 4px 6px;
   min-width: 0;
   height: 27px;
+}
+.app-select {
+  height: 27px;
+  min-width: 0;
+  padding: 4px 11px 4px 8px;
+  border: 1px solid #cdd5e0;
+  background: white;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  font-weight: inherit;
+}
+.app-select-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-select-chevron {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.app-select-menu {
+  position: fixed;
+  z-index: 100;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 4px;
+  border: 1px solid #cdd5e0;
+  background: white;
+  box-shadow: 0 8px 24px #182b4433;
+}
+.app-select-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shape-preview {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: #d9edff;
+  stroke: #326a9e;
+  stroke-width: 1.25;
+  stroke-linejoin: round;
+}
+.app-select-menu button:hover,
+.app-select-menu button:focus-visible,
+.app-select-menu button[aria-selected="true"] {
+  background: var(--selected);
+  color: #1157ae;
 }
 input[type="range"] {
   appearance: none;
@@ -227,7 +312,7 @@ nav {
 }
 .dropdown {
   position: absolute;
-  top: calc(100% + 3px);
+  top: 100%;
   left: 0;
   min-width: 226px;
   padding: 5px;
@@ -634,7 +719,7 @@ kbd {
   font-size: 11px;
   color: #435470;
 }
-.layer-props select {
+.layer-props .app-select {
   width: 100px;
   font-size: 12px;
 }
@@ -934,7 +1019,7 @@ dialog label {
 }
 dialog input[type="text"],
 dialog input[type="number"],
-dialog select,
+dialog .app-select,
 dialog input[type="range"] {
   flex: 1;
 }
@@ -1130,13 +1215,13 @@ dialog footer button {
   .color-body {
     gap: 6px;
   }
-  .color-top select {
+  .color-top .app-select {
     width: 82px;
   }
   .layer-props {
     flex-wrap: wrap;
   }
-  .layer-props select {
+  .layer-props .app-select {
     width: 83px;
   }
   .layer-props label {
@@ -1358,7 +1443,7 @@ dialog footer button {
   .palette button {
     height: 11px;
   }
-  .color-top select {
+  .color-top .app-select {
     width: 112px;
   }
   .channel {
@@ -1370,7 +1455,7 @@ dialog footer button {
   .layer-props {
     gap: 18px;
   }
-  .layer-props select {
+  .layer-props .app-select {
     width: 122px;
   }
 }

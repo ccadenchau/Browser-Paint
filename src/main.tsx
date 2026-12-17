@@ -18,71 +18,30 @@ import {
   faPenNib,
   faCheck,
   faXmark,
-  type IconDefinition,
 } from "@fortawesome/free-solid-svg-icons";
 import { Workspace } from "./app/workspace";
 import { commands, invoke, shortcuts, type Menus } from "./app/commands";
 import { tools, ToolIcon } from "./app/icons";
-import { itemIcon, menuAccent, menuColor } from "./app/menu-icons";
+import { MenuArtwork } from "./app/menu-icons";
 import { Icon, Panels, Wells } from "./app/panels";
 import { Dialogs } from "./app/dialogs";
+import { Select } from "./app/select";
+import { ShapePreview } from "./app/shape-preview";
 import { css, font } from "./core/drawing";
 import "./styles.css";
 
 const a = new Workspace();
-function MenuArtwork({
-  icon,
-  section,
-  label,
-}: {
-  icon: IconDefinition;
-  section: string;
-  label: string;
-}) {
-  const [width, height, , , path] = icon.icon;
-  const paths = Array.isArray(path) ? path : [path];
-  const id = "menu-art-" + section + "-" + label.replace(/[^a-z0-9]/gi, "-");
-  const base = menuColor(section);
-  return (
-    <svg
-      class="menu-artwork"
-      viewBox={`0 0 ${width} ${height}`}
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color={menuAccent(section)} />
-          <stop offset=".55" stop-color={base} />
-          <stop offset="1" stop-color={menuAccent(section)} />
-        </linearGradient>
-        <clipPath id={id + "-clip"}>
-          {paths.map((d) => (
-            <path d={d} />
-          ))}
-        </clipPath>
-      </defs>
-      {paths.map((d) => (
-        <path
-          d={d}
-          fill={`url(#${id})`}
-          stroke="#344b5d"
-          stroke-width={width * 0.025}
-          paint-order="stroke"
-        />
-      ))}
-      <rect
-        width={width}
-        height={height * 0.36}
-        fill="#fff"
-        opacity=".2"
-        clip-path={`url(#${id}-clip)`}
-      />
-    </svg>
-  );
-}
 function Menu({ menus }: { menus: Menus }) {
   return (
-    <nav aria-label="Main menu">
+    <nav
+      aria-label="Main menu"
+      onMouseLeave={() => {
+        if (a.menu) {
+          a.menu = null;
+          a.update();
+        }
+      }}
+    >
       {(Object.keys(menus) as (keyof Menus)[]).map((name) => (
         <div
           class="menu"
@@ -131,11 +90,7 @@ function Menu({ menus }: { menus: Menus }) {
                   onClick={() => invoke(a, item)}
                 >
                   <span class="menu-item-icon">
-                    <MenuArtwork
-                      icon={itemIcon(name, item.label)}
-                      section={name}
-                      label={item.label}
-                    />
+                    <MenuArtwork label={item.label} />
                   </span>
                   <span class="menu-check">{item.checked ? "✓" : ""}</span>
                   {item.label}
@@ -255,19 +210,19 @@ function Options() {
   ) => (
     <label>
       {label}
-      <select
-        aria-label={label}
+      <Select
+        label={label}
         value={value}
-        onChange={(e) => {
-          action(e.currentTarget.value);
-          e.currentTarget.blur();
+        options={items.map((v) => ({
+          value: v,
+          label: v,
+          icon: label === "Shape" ? <ShapePreview shape={v} /> : undefined,
+        }))}
+        onChange={(v) => {
+          action(v);
           a.update();
         }}
-      >
-        {items.map((v) => (
-          <option>{v}</option>
-        ))}
-      </select>
+      />
     </label>
   );
   const slide = (
@@ -296,6 +251,16 @@ function Options() {
         min={min}
         max={max}
         value={n}
+        onInput={(e) => {
+          if (
+            t === "wand" &&
+            e.currentTarget.validity.valid &&
+            e.currentTarget.value !== ""
+          ) {
+            change(e.currentTarget.valueAsNumber);
+            a.update();
+          }
+        }}
         onChange={(e) => {
           const v = Math.max(
             min,
@@ -345,7 +310,7 @@ function Options() {
               (v) => (a.combine = v as typeof a.combine),
             )}
           {["wand", "bucket", "recolor"].includes(t) &&
-            slide("Tolerance", o.tolerance, 100, (v) => (o.tolerance = v))}
+            slide("Tolerance", o.tolerance, 100, a.setTolerance)}
           {["wand", "bucket"].includes(t) &&
             pick(
               "Area",
@@ -557,7 +522,7 @@ function Status() {
     movePixels:
       "Drag to move · Drag corners to scale · Shift locks proportions",
     eyedropper: "Click for primary · Right-click for secondary",
-    wand: "Shift selects matching colors everywhere",
+    wand: "Adjust tolerance to refine the selection · Shift selects matching colors everywhere",
   };
   return (
     <footer class="status">
