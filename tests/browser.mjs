@@ -650,6 +650,22 @@ try {
   assert.equal(await features.getByLabel("Hex color").inputValue(), "#FFFFFF");
   await features.getByRole("button", { name: "Edit primary color" }).click();
   assert.equal(await features.getByLabel("Hex color").inputValue(), "#191D26");
+  await features
+    .locator('.color-panel .palette button[title="#FF0000"]')
+    .click();
+  assert.equal(await features.getByLabel("Hex color").inputValue(), "#FF0000");
+  await features.getByLabel("Hex color").fill("#00ff00");
+  assert.equal(await features.getByLabel("Hex color").inputValue(), "#00ff00");
+  const colorWheel = await features
+    .locator(".color-panel .color-wheel")
+    .boundingBox();
+  await features.mouse.click(
+    colorWheel.x + colorWheel.width / 2,
+    colorWheel.y + 4,
+  );
+  assert.equal(await features.getByLabel("Hex color").inputValue(), "#FF1111");
+  await features.getByLabel("Hex color").fill("#191d26");
+  await features.getByLabel("Hex color").blur();
   const panelTitle = features.locator(
     ".panel-dock.bottom-left .color-panel .panel-title",
   );
@@ -676,7 +692,6 @@ try {
       .getAttribute("aria-expanded"),
     "true",
   );
-  await features.locator('.tool-button[aria-label="Gradient"]').click();
   const imageBox = await features.locator(".paper").boundingBox();
   const imagePoint = (x, y) => [
     imageBox.x + (x * imageBox.width) / 800,
@@ -702,6 +717,39 @@ try {
       },
       [x, y],
     );
+  await features.getByRole("button", { name: "Edit secondary color" }).click();
+  await features
+    .locator('.color-panel .palette button[title="#FF0000"]')
+    .click();
+  assert.equal(await features.getByLabel("Hex color").inputValue(), "#FF0000");
+  await features.locator('.tool-button[aria-label="Paintbrush"]').click();
+  const brushAt = async (x, button, color, description) => {
+    await features.mouse.click(...imagePoint(x, 400), { button });
+    await features.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+    assert.deepEqual((await colorAt(x, 400)).slice(0, 3), color, description);
+  };
+  await brushAt(500, "left", [255, 0, 0], "selected secondary paints red");
+  await brushAt(550, "right", [255, 0, 0], "right button paints secondary");
+  await features.getByRole("button", { name: "Edit primary color" }).click();
+  await brushAt(600, "left", [25, 29, 38], "selected primary paints primary");
+  await brushAt(
+    650,
+    "right",
+    [255, 0, 0],
+    "right button still paints secondary",
+  );
+  for (let i = 0; i < 4; i++)
+    await features.locator('button[aria-label="Undo"]').click();
+  await features.getByRole("button", { name: "Edit secondary color" }).click();
+  await features.getByLabel("Hex color").fill("#ffffff");
+  await features.getByLabel("Hex color").blur();
+  await features.getByRole("button", { name: "Edit primary color" }).click();
+  await features.locator('.tool-button[aria-label="Gradient"]').click();
   await features.mouse.move(...imagePoint(200, 200));
   await features.mouse.down();
   await features.mouse.move(...imagePoint(300, 200), { steps: 5 });

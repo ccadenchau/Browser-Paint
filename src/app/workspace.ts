@@ -546,6 +546,7 @@ export class Workspace {
       this.canvas.focus({ preventScroll: true });
       const p = this.point(e),
         reverse = e.button === 2,
+        colorReverse = reverse || this.target === "secondary",
         tool = this.tool,
         o = this.opt,
         d = this.doc,
@@ -581,7 +582,7 @@ export class Workspace {
           last: p,
           points: [p],
           mode: action,
-          reverse,
+          reverse: colorReverse,
           ellipse: e.altKey,
           combine: mode,
           copy: tool === "movePixels" && (e.ctrlKey || e.metaKey),
@@ -643,7 +644,7 @@ export class Workspace {
       }
       if (!d.active.visible && !this.selectionTool && tool !== "eyedropper")
         throw Error("Show the active layer before drawing on it.");
-      const ink = rgba(reverse ? o.secondary : o.primary);
+      const ink = rgba(colorReverse ? o.secondary : o.primary);
       if (tool === "wand") {
         this.refineWand = d.selectWithWand(
           p,
@@ -667,7 +668,7 @@ export class Workspace {
       }
       if (tool === "eyedropper") {
         const c = this.sample(p);
-        o[reverse ? "secondary" : "primary"] = {
+        o[colorReverse ? "secondary" : "primary"] = {
           hex:
             "#" +
             c
@@ -683,7 +684,7 @@ export class Workspace {
           x: Math.round(p.x),
           y: Math.round(p.y),
           value: "",
-          reverse,
+          reverse: colorReverse,
         };
         return;
       }
