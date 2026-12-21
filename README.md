@@ -1,6 +1,6 @@
 # paint.net (browser)
 
-paint.net (browser) is a local raster editor inspired by Paint.NET. It runs in a browser with Preact, TypeScript, Canvas 2D and a filter worker. Images stay on the device.
+paint.net (browser) is a local raster editor inspired by Paint.NET. It runs in a browser with Preact, TypeScript, Canvas 2D and a filter worker. Images stay on the device. Try it out here: https://paint.cadenchau.com
 
 ## Run and verify
 
