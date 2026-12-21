@@ -32,8 +32,8 @@ try {
   );
   await page.goto(server.resolvedUrls.local[0]);
   await page.locator(".viewport").waitFor();
-  const check = async () => {
-    await page.evaluate(
+  const check = async (target = page) => {
+    await target.evaluate(
       () =>
         new Promise((r) =>
           requestAnimationFrame(() => requestAnimationFrame(() => r())),
@@ -43,12 +43,20 @@ try {
   await check();
   const core = await page.evaluate(async () => {
     const { Editor } = await import("/src/core/editor.ts");
-    const { blank, readPixel, extent, contains, renderRegion } =
-      await import("/src/core/raster.ts");
+    const {
+      blank,
+      readPixel,
+      extent,
+      contains,
+      renderRegion,
+      Patch,
+      makeLayer,
+    } = await import("/src/core/raster.ts");
     const { flood, combine, pathSelection, outline } =
       await import("/src/core/selection.ts");
     const { projectBlob, parseProject } = await import("/src/core/files.ts");
-    const { processImage, filters } = await import("/src/core/filters.ts");
+    const { processImage, filters, effects, effectGroups } =
+      await import("/src/core/filters.ts");
     const { options, Stroke } = await import("/src/core/drawing.ts");
     let checks = 0;
     function eq(result, expected, message) {
@@ -262,6 +270,27 @@ try {
     );
     pencil.apply(stamp.patch, "clone");
     eq(readPixel(pencil.active, 5, 2), red, "clone");
+    for (const [mode, x, y] of [
+      [0, 3, 2],
+      [1, 3, 0],
+      [2, 0, 2],
+      [10, 6, 4],
+    ]) {
+      const image = new ImageData(7, 5);
+      image.data.set(red);
+      processImage(image, "Alignment", [mode]);
+      eq(
+        [...image.data.slice((y * 7 + x) * 4, (y * 7 + x) * 4 + 4)],
+        red,
+        "aligned " + mode,
+      );
+      eq(image.data[3], 0, "alignment clears original");
+    }
+    eq(
+      Object.values(effectGroups).flat().sort(),
+      Object.keys(effects).sort(),
+      "every effect listed once",
+    );
     for (const [kind, params] of Object.entries(filters)) {
       const img = pencil.read();
       const next = processImage(
@@ -271,8 +300,100 @@ try {
       );
       eq(next.data.length, 320, kind);
     }
+    const shadow = new ImageData(5, 3);
+    shadow.data.set(red, 4 * (5 + 2));
+    processImage(shadow, "Drop shadow", [-1, 1, 0, 50]);
+    eq(
+      Array.from(shadow.data.slice(44, 48)),
+      [0, 0, 0, 128],
+      "transparent shadow with negative offset",
+    );
+    eq(Array.from(shadow.data.slice(28, 32)), red, "shadow keeps source");
+    const maskedShadow = new ImageData(5, 3);
+    maskedShadow.data.fill(255);
+    const silhouette = new Uint8Array(15);
+    silhouette[6] = 1;
+    processImage(maskedShadow, "Drop shadow", [1, 0, 0, 100], silhouette);
+    eq(
+      Array.from(maskedShadow.data.slice(28, 36)),
+      [0, 0, 0, 255, ...white],
+      "mask casts outside its boundary only",
+    );
+    const patch = new Patch(makeLayer("Boundary"));
+    const strip = { x: 255, y: 255, width: 2, height: 2 };
+    patch.write(
+      strip,
+      new ImageData(
+        new Uint8ClampedArray([...red, ...blue, ...white, ...red]),
+        2,
+        2,
+      ),
+      strip,
+    );
+    patch.write({ ...strip, width: 1 }, null);
+    const layer = patch.finish();
+    eq(layer.tiles.size, 2, "clearing a column removes both empty tiles");
+    eq(
+      Array.from(
+        renderRegion([layer], {
+          x: 256,
+          y: 256,
+          width: 1,
+          height: 1,
+        }).getImageData(0, 0, 1, 1).data,
+      ),
+      red,
+      "small viewport finds a tile at an exact boundary",
+    );
+    const magenta = [255, 0, 255, 255];
+    const row = new ImageData(
+      new Uint8ClampedArray([...red, ...blue, ...clear, ...white, ...red]),
+      5,
+      1,
+    );
+    eq(
+      Array.from(processImage(row, "Median blur", [1, 100]).data),
+      [...magenta, ...magenta, ...clear, ...white, ...white],
+      "sliding percentile clips edges and skips transparent neighbors",
+    );
+    function tone(kind, values, color) {
+      const image = new ImageData(new Uint8ClampedArray([...color, 173]), 1, 1);
+      return Array.from(processImage(image, kind, values).data);
+    }
+    eq(
+      tone("Curves", [0, 0, 100, 200, 255, 255], [0, 50, 100]),
+      [0, 100, 200, 173],
+      "curve interpolation",
+    );
+    eq(
+      tone("Levels", [10, 200, 100, 20, 230], [0, 105, 255]),
+      [20, 125, 230, 173],
+      "input and output clipping",
+    );
+    eq(
+      tone("Red eye removal", [50, 100], [220, 40, 40]),
+      [40, 40, 40, 173],
+      "red eye correction",
+    );
+    eq(
+      tone("Quantize / Dither", [2, 100], [60, 160, 255]),
+      [0, 255, 255, 173],
+      "quantization",
+    );
+    const gray = (n) => [n, n, n];
+    eq(
+      tone("Highlights and Shadows", [0, 80, 0], gray(45))[0] > 45,
+      true,
+      "lift shadows",
+    );
+    eq(
+      tone("Highlights and Shadows", [-80, 0, 0], gray(210))[0] < 210,
+      true,
+      "recover highlights",
+    );
     for (const kind of [
       "Curves",
+      "Highlights and Shadows",
       "Hue / Saturation",
       "Brightness / Contrast",
       "Levels",
@@ -373,15 +494,118 @@ try {
     );
     assert.deepEqual(await pixel(256, 256), white, "tile seams");
   }
+  for (const [unit, size] of [
+    ["in", "8.33 × 6.25"],
+    ["cm", "21.17 × 15.88"],
+    ["mm", "211.67 × 158.75"],
+    ["px", "800 × 600"],
+  ]) {
+    await selectMenu("Display units", unit);
+    assert.ok((await page.locator(".status").textContent()).includes(size));
+    await mouse.move(...(await pt(100, 100)));
+    assert.ok(
+      (await page.locator(".coords").textContent()).endsWith(" " + unit),
+    );
+  }
   await stroke(60, 100, 310, 100);
   assert.deepEqual(await pixel(160, 100), black);
   await key("Control+z");
   assert.deepEqual(await pixel(160, 100), white);
   await key("Control+Shift+z");
   assert.deepEqual(await pixel(160, 100), black);
+  async function openShadow() {
+    await menu("Effects", "Object");
+    await page
+      .getByRole("menuitem", { name: "Drop shadow", exact: true })
+      .click();
+    await page.locator("dialog .primary-action:enabled").waitFor();
+  }
+  await openShadow();
+  assert.ok(
+    (await pixel(160, 112))[0] < 255,
+    "default stroke casts shadow on white",
+  );
+  await click("Cancel");
+  assert.deepEqual(await pixel(160, 112), white);
+  await menu("Adjustments", "Brightness / Contrast");
+  await page.locator("dialog .primary-action:enabled").waitFor();
+  const slider = await page
+    .locator('dialog input[type="range"]')
+    .first()
+    .boundingBox();
+  await mouse.move(slider.x + slider.width / 2, slider.y + slider.height / 2);
+  await mouse.down();
+  let changes = 0,
+    last = black[0];
+  for (let i = 1; i <= 18; i++) {
+    await mouse.move(
+      slider.x + slider.width * (0.5 + i / 40),
+      slider.y + slider.height / 2,
+    );
+    const [v] = await pixel(160, 100);
+    if (v > last) changes++;
+    last = v;
+  }
+  await mouse.up();
+  assert.ok(changes >= 2, "multiple previews during drag");
+  await click("Cancel");
+  assert.deepEqual(await pixel(160, 100), black);
+
+  await menu("Adjustments", "Curves");
+  const plot = page.locator(".curve-plot");
+  await page.locator("dialog .primary-action:enabled").waitFor();
+  const curveBox = await plot.boundingBox();
+  await mouse.move(curveBox.x + 90, curveBox.y + 90);
+  await mouse.down();
+  await mouse.move(curveBox.x + 70, curveBox.y + 40, { steps: 4 });
+  await mouse.up();
+  assert.equal(await plot.locator("circle").count(), 3);
+  assert.ok(
+    Number(await plot.locator("circle").nth(1).getAttribute("cy")) < 65,
+  );
+  await mouse.click(curveBox.x + 70, curveBox.y + 40, { button: "right" });
+  assert.equal(await plot.locator("circle").count(), 2);
+  await click("Cancel");
+  await menu("Adjustments", "Levels");
+  await page.locator("dialog .primary-action:enabled").waitFor();
+  const levelBox = await plot.boundingBox();
+  await mouse.move(levelBox.x + 2, levelBox.y + 175);
+  await mouse.down();
+  await mouse.move(levelBox.x + 30, levelBox.y + 175, { steps: 3 });
+  await mouse.up();
+  assert.ok(
+    Number(await page.getByLabel("Black point value").inputValue()) > 35,
+  );
+  await page.getByLabel("Output black value").fill("80");
+  await page.locator("dialog .primary-action:enabled").waitFor();
+  assert.equal((await pixel(160, 100))[0], 80);
+  await click("Reset");
+  await page.locator("dialog .primary-action:enabled").waitFor();
+  assert.equal(await page.getByLabel("Black point value").inputValue(), "0");
+  assert.deepEqual(await pixel(160, 100), black);
+  await click("Cancel");
+  await menu("Effects", "Distort");
+  await page.getByRole("menuitem", { name: "Twist", exact: true }).click();
+  await page.locator(".angle-pad").click({ position: { x: 44, y: 10 } });
+  await page.locator(".position-pad").click({ position: { x: 22, y: 66 } });
+  assert.ok(
+    Math.abs(Number(await page.getByLabel("Angle value").inputValue()) + 90) <
+      3,
+  );
+  assert.equal(await page.getByLabel("Center X (%) value").inputValue(), "25");
+  assert.equal(await page.getByLabel("Center Y (%) value").inputValue(), "75");
+  await click("Cancel");
+  assert.deepEqual(await pixel(160, 100), black);
   await page.locator('.palette [title="#FF0000"]').click({ button: "right" });
   await stroke(60, 200, 310, 200, "right");
   assert.deepEqual(await pixel(160, 200), red, "right-drag");
+  if (await page.evaluate(() => /Mac/.test(navigator.platform))) {
+    await page.keyboard.down("Control");
+    await stroke(60, 250, 310, 250);
+    await page.keyboard.up("Control");
+    assert.deepEqual(await pixel(160, 250), red, "Mac Control-drag");
+    await key("Control+z");
+  }
   await click("Eraser");
   await stroke(60, 300, 310, 300);
   assert.equal((await pixel(160, 300))[3], 0);
@@ -393,6 +617,18 @@ try {
   assert.deepEqual(await pixel(120, 400), red);
   await click("Rectangle Select");
   await stroke(80, 70, 250, 120);
+  await openShadow();
+  await page.getByLabel("Radius value").fill("0");
+  await page.getByLabel("Opacity value").fill("100");
+  await click("Apply");
+  assert.deepEqual(
+    await pixel(150, 123),
+    [0, 0, 0, 255],
+    "selected area casts beyond its bounds",
+  );
+  assert.deepEqual(await pixel(150, 100), black);
+  await key("Control+z");
+  assert.deepEqual(await pixel(150, 123), white, "undo removes shadow");
   await menu("Adjustments", "Invert colors");
   await page.locator("dialog .primary-action:enabled").waitFor();
   assert.deepEqual(await pixel(150, 100), [230, 226, 217, 255]);
@@ -410,7 +646,7 @@ try {
     await page
       .locator('[role="listbox"][aria-label="Shape"] .shape-preview')
       .count(),
-    8,
+    29,
   );
   const shapeIconPositions = await page
     .locator('[role="listbox"][aria-label="Shape"] .shape-preview')
@@ -422,6 +658,12 @@ try {
     "shape menu icons share a column",
   );
   await key("Escape");
+  await selectMenu("Shape", "Rounded rectangle");
+  const radius = page.getByRole("spinbutton", { name: "Radius" });
+  await radius.click();
+  await radius.pressSequentially("42");
+  await radius.press("Enter");
+  assert.equal(await radius.inputValue(), "42");
   await selectMenu("Shape", "Ellipse");
   assert.equal(
     await page
@@ -431,8 +673,18 @@ try {
     1,
   );
   await selectMenu("Style", "Fill");
+  await stroke(350, 200, 550, 360, "right");
+  assert.deepEqual(await pixel(450, 280), red, "secondary shape fill");
+  await key("Control+z");
   await stroke(350, 200, 550, 360);
   assert.deepEqual(await pixel(450, 280), black);
+  await menu("Effects", "Object");
+  await page.getByRole("menuitem", { name: "Alignment", exact: true }).click();
+  await selectMenu("Position", "Center horizontally");
+  await click("Apply");
+  assert.deepEqual(await pixel(320, 280), black, "center layer horizontally");
+  assert.deepEqual(await pixel(530, 280), white, "clear previous position");
+  await key("Control+z");
   await page.getByRole("button", { name: "Blend mode" }).focus();
   await key("ArrowDown");
   await page.getByRole("listbox", { name: "Blend mode" }).waitFor();
@@ -443,7 +695,19 @@ try {
   );
   await selectMenu("Blend mode", "Multiply");
   await click("Line / Curve");
+  for (const side of ["Start", "End"]) {
+    await page.getByRole("button", { name: side, exact: true }).click();
+    assert.equal(
+      await page.locator(".app-select-menu .endpoint-preview").count(),
+      5,
+    );
+    await key("Escape");
+  }
   await selectMenu("Type", "Curve");
+  await stroke(400, 400, 600, 410, "right");
+  await click("Finish");
+  assert.deepEqual(await pixel(500, 405), red, "secondary curve");
+  await key("Control+z");
   await stroke(400, 400, 600, 410);
   await click("Finish");
   assert.deepEqual(await pixel(500, 405), black);
@@ -529,7 +793,7 @@ try {
   await check();
   assert.ok(
     (await page.locator(".status").textContent()).includes(
-      "Selection 800 × 600",
+      "Selection 800 × 600 px",
     ),
   );
   await key("Control+d");
@@ -596,9 +860,22 @@ try {
     await page.locator(".layer-row.active .layer-name").textContent(),
     "Top layer",
   );
-  await menu("Effects", "Gaussian blur");
+  await menu("Effects", "Blurs");
+  await page
+    .getByRole("menuitem", { name: "Gaussian blur", exact: true })
+    .click();
   await click("Apply");
   await menu("Image", "Canvas size");
+  await page.locator("dialog").waitFor({ state: "visible" });
+  const sizeDialog = await page.locator("dialog").boundingBox();
+  await mouse.move(sizeDialog.x + 6, sizeDialog.y + 75);
+  await mouse.down();
+  await mouse.move(sizeDialog.x + 96, sizeDialog.y + 75, { steps: 4 });
+  await mouse.up();
+  assert.ok(
+    (await page.locator("dialog").boundingBox()).x > sizeDialog.x + 80,
+    "drag canvas size by padding",
+  );
   await page.locator("#resize-height").fill("800");
   await click("Resize");
   assert.equal(
@@ -692,6 +969,9 @@ try {
       .getAttribute("aria-expanded"),
     "true",
   );
+  // Keep one-pixel pencil samples aligned with the viewport across engines.
+  await features.getByTitle("Actual size", { exact: true }).click();
+  await check(features);
   const imageBox = await features.locator(".paper").boundingBox();
   const imagePoint = (x, y) => [
     imageBox.x + (x * imageBox.width) / 800,
@@ -725,12 +1005,7 @@ try {
   await features.locator('.tool-button[aria-label="Paintbrush"]').click();
   const brushAt = async (x, button, color, description) => {
     await features.mouse.click(...imagePoint(x, 400), { button });
-    await features.evaluate(
-      () =>
-        new Promise((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(resolve)),
-        ),
-    );
+    await check(features);
     assert.deepEqual((await colorAt(x, 400)).slice(0, 3), color, description);
   };
   await brushAt(500, "left", [255, 0, 0], "selected secondary paints red");
@@ -760,12 +1035,7 @@ try {
   await features.mouse.down();
   await features.mouse.move(...imagePoint(200, 300), { steps: 5 });
   await features.mouse.up();
-  await features.evaluate(
-    () =>
-      new Promise((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(resolve)),
-      ),
-  );
+  await check(features);
   const afterGradient = await colorAt(400, 220);
   assert.ok(
     afterGradient[0] < beforeGradient[0] - 50,
@@ -787,6 +1057,7 @@ try {
       items
         .filter((item) => {
           const svg = item.querySelector(".menu-artwork");
+          if (item.getAttribute("aria-haspopup") === "menu") return !!svg;
           if (!svg || svg.getBoundingClientRect().width !== 12) return true;
           const colors = new Set(
             [...svg.querySelectorAll("path,rect,circle")].flatMap((part) => [
@@ -824,8 +1095,29 @@ try {
   await features.mouse.move(620, 400);
   assert.equal(await features.locator(".dropdown").count(), 0);
   await features.getByRole("button", { name: "Effects", exact: true }).click();
-  await features.getByRole("menuitem", { name: /Gaussian blur/ }).click();
+  const icons = new Set();
+  for (const group of await features
+    .locator('.dropdown [aria-haspopup="menu"]')
+    .all()) {
+    await group.hover();
+    for (const art of await features
+      .locator(".effect-submenu .menu-artwork")
+      .evaluateAll((nodes) => nodes.map((n) => n.innerHTML))) {
+      assert.ok(art);
+      icons.add(art);
+    }
+  }
+  assert.equal(icons.size, 51);
+  await features.getByRole("menuitem", { name: "Blurs" }).hover();
+  await features
+    .getByRole("menuitem", { name: "Gaussian blur", exact: true })
+    .click();
   await features.locator("dialog").waitFor({ state: "visible" });
+  await features.locator("dialog .primary-action:enabled").waitFor();
+  assert.doesNotMatch(
+    await features.locator("dialog").textContent(),
+    /Active layer/,
+  );
   const dialogBox = await features.locator("dialog").boundingBox();
   assert.ok(
     Math.abs(dialogBox.x + dialogBox.width / 2 - 640) < 3,
@@ -866,6 +1158,7 @@ try {
   await features.mouse.down();
   await features.mouse.move(...imagePoint(565, 450), { steps: 5 });
   await features.mouse.up();
+  await check(features);
   assert.equal((await colorAt(510, 400))[3], 0, "lasso move clears the source");
   assert.deepEqual(
     (await colorAt(570, 450)).slice(0, 3),
@@ -881,11 +1174,11 @@ try {
       .getByText(/^Selection/)
       .textContent();
   const initialSize = await selectionSize();
-  assert.notEqual(initialSize, "Selection 800 × 600");
+  assert.notEqual(initialSize, "Selection 800 × 600 px");
   const historyCount = await features.locator(".history-list button").count();
   const tolerance = features.getByRole("slider", { name: "Tolerance" });
   await tolerance.press("End");
-  assert.equal(await selectionSize(), "Selection 800 × 600");
+  assert.equal(await selectionSize(), "Selection 800 × 600 px");
   await features.getByLabel("Tolerance value").fill("0");
   assert.equal(
     await selectionSize(),
@@ -906,7 +1199,7 @@ try {
     0,
   );
   await features.keyboard.press("Control+y");
-  assert.equal(await selectionSize(), "Selection 800 × 600");
+  assert.equal(await selectionSize(), "Selection 800 × 600 px");
   await features.keyboard.press("Control+d");
   await tolerance.press("Home");
   assert.equal(

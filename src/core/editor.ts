@@ -386,7 +386,7 @@ export class Editor {
       this.state.selection ? selection : null,
     );
   }
-  rotateSelection(degrees: number) {
+  rotateSelection(degrees: number, outlineOnly = false, copy = false) {
     const b = this.bounds,
       a = (degrees * Math.PI) / 180;
     const width = Math.ceil(
@@ -402,8 +402,9 @@ export class Editor {
         width,
         height,
       },
-      false,
+      outlineOnly,
       a,
+      copy,
     );
   }
   private mapImage(

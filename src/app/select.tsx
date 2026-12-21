@@ -1,6 +1,6 @@
 import { createPortal } from "preact/compat";
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 
 type Option = { value: string; label: string; icon?: ComponentChildren };
 
@@ -50,7 +50,7 @@ export function Select({
     setOpen(false);
     trigger.current?.focus();
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     menu.current
       ?.querySelector<HTMLButtonElement>('[aria-selected="true"]')

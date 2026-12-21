@@ -169,16 +169,7 @@ export function drawLayer(
     ctx.save();
     ctx.resetTransform();
   }
-  for (const [key, t] of l.tiles) {
-    const [x, y] = key.split(",").map((v) => Number(v) * 256);
-    if (
-      visible &&
-      (x + 256 <= visible.x ||
-        y + 256 <= visible.y ||
-        x >= visible.x + visible.width ||
-        y >= visible.y + visible.height)
-    )
-      continue;
+  function draw(t: Tile, x: number, y: number) {
     if (snap) {
       const left = Math.round(x * m.a + m.e),
         top = Math.round(y * m.d + m.f);
@@ -186,6 +177,27 @@ export function drawLayer(
         h = Math.round((y + 256) * m.d + m.f) - top;
       if (w && h) ctx.drawImage(tileCanvas(t), left, top, w, h);
     } else ctx.drawImage(tileCanvas(t), x, y);
+  }
+  // Probe visible coordinates only when cheaper than walking a sparse layer.
+  const left = visible ? Math.floor(visible.x / TILE_SIZE) : 0,
+    top = visible ? Math.floor(visible.y / TILE_SIZE) : 0,
+    right = visible ? Math.ceil((visible.x + visible.width) / TILE_SIZE) : 0,
+    bottom = visible ? Math.ceil((visible.y + visible.height) / TILE_SIZE) : 0;
+  if (visible && (right - left) * (bottom - top) < l.tiles.size) {
+    for (let y = top; y < bottom; y++)
+      for (let x = left; x < right; x++) {
+        const tile = l.tiles.get(x + "," + y);
+        if (tile) draw(tile, x * TILE_SIZE, y * TILE_SIZE);
+      }
+  } else {
+    for (const [key, t] of l.tiles) {
+      const comma = key.indexOf(",");
+      const x = Number(key.slice(0, comma)),
+        y = Number(key.slice(comma + 1));
+      if (visible && (x < left || x >= right || y < top || y >= bottom))
+        continue;
+      draw(t, x * TILE_SIZE, y * TILE_SIZE);
+    }
   }
   if (snap) ctx.restore();
 }
@@ -238,13 +250,30 @@ export function over(
   src: ArrayLike<number>,
   j = 0,
   weight = 1,
+  blend = "Normal",
 ) {
   const a = (src[j + 3] * weight) / 255,
     back = (dst[i + 3] / 255) * (1 - a),
     out = a + back;
   if (!out) return;
-  for (let c = 0; c < 3; c++)
-    dst[i + c] = (src[j + c] * a + dst[i + c] * back) / out;
+  for (let c = 0; c < 3; c++) {
+    const top = src[j + c],
+      bottom = dst[i + c];
+    const mixed =
+      blend === "Multiply"
+        ? (top * bottom) / 255
+        : blend === "Screen"
+          ? top + bottom - (top * bottom) / 255
+          : blend === "Darken"
+            ? Math.min(top, bottom)
+            : blend === "Lighten"
+              ? Math.max(top, bottom)
+              : blend === "Difference"
+                ? Math.abs(top - bottom)
+                : top;
+    const color = top + ((mixed - top) * dst[i + 3]) / 255;
+    dst[i + c] = (color * a + bottom * back) / out;
+  }
   dst[i + 3] = out * 255;
 }
 export function tilesFrom(ctx: CanvasRenderingContext2D) {
@@ -284,14 +313,31 @@ export class Patch {
     b: Bounds,
     image: ImageData | null,
     s: Selection = null,
-    mode: "over" | "replace" = "replace",
+    mode: "over" | "replace" | "mask" = "replace",
+    blend = "Normal",
   ) {
+    const wholeRows =
+      !s ||
+      (!s.bits &&
+        b.x >= s.x &&
+        b.y >= s.y &&
+        b.x + b.width <= s.x + s.width &&
+        b.y + b.height <= s.y + s.height);
     for (let y = 0; y < b.height; y++)
       for (let x = 0; x < b.width;) {
         const sx = b.x + x,
           sy = b.y + y,
           key = keyFor(sx, sy),
           n = Math.min(256 - (sx & 255), b.width - x);
+        if (wholeRows && (!image || mode === "replace")) {
+          const i = offset(sx, sy),
+            j = (y * b.width + x) * 4;
+          if (image) this.tile(key).set(image.data.subarray(j, j + n * 4), i);
+          else if (this.layer.tiles.has(key))
+            this.tile(key).fill(0, i, i + n * 4);
+          x += n;
+          continue;
+        }
         let t: Tile | undefined;
         for (let k = 0; k < n; k++) {
           if (!contains(s, sx + k, sy)) continue;
@@ -301,7 +347,8 @@ export class Patch {
           if (!image && !this.layer.tiles.has(key)) continue;
           t ??= this.tile(key);
           if (!image) t.fill(0, i, i + 4);
-          else if (mode === "over") over(t, i, image.data, j);
+          else if (mode === "over") over(t, i, image.data, j, 1, blend);
+          else if (mode === "mask") t[i + 3] *= image.data[j + 3] / 255;
           else for (let c = 0; c < 4; c++) t[i + c] = image.data[j + c];
         }
         x += n;

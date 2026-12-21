@@ -1,6 +1,6 @@
 import { rgba } from "../core/drawing";
 import { extent } from "../core/raster";
-import { adjustments, effects, type Filter } from "../core/filters";
+import { adjustments, effectGroups, type Filter } from "../core/filters";
 import type { Transform } from "../core/editor";
 import { tools } from "./icons";
 import type { Workspace } from "./workspace";
@@ -20,7 +20,8 @@ export function commands(app: Workspace) {
     key = "",
     disabled = false,
     checked?: boolean,
-  ) => ({ label, action, key, disabled, checked });
+    children?: Command[],
+  ) => ({ label, action, key, disabled, checked, children });
   const transform = (kind: Transform, key = "") =>
     item(
       kind,
@@ -57,6 +58,9 @@ export function commands(app: Workspace) {
     File: [
       item("New image", () => app.show("New image"), "Ctrl+N"),
       item("Open…", () => pick(), "Ctrl+O"),
+      item("Open Recent", () => app.show("Open Recent")),
+      item("Recover projects", () => app.show("Recover projects")),
+      item("Settings", () => app.show("Settings")),
       item("Save project", app.save, "Ctrl+S"),
       item("Export image…", () => app.show("Export image")),
       item("Export PNG", () => app.export(), "Ctrl+Shift+S"),
@@ -130,6 +134,7 @@ export function commands(app: Workspace) {
       item("Invert selection", () => d.invert(), "Ctrl+I"),
     ],
     View: [
+      item("Rulers", () => app.toggle("rulers"), "", false, app.prefs.rulers),
       item("Zoom in", () => app.zoom(1.25), "+"),
       item("Zoom out", () => app.zoom(0.8), "-"),
       item("Fit to window", () => app.fit(), "Ctrl+B"),
@@ -175,6 +180,7 @@ export function commands(app: Workspace) {
         false,
         app.showColors,
       ),
+      item("Reset window positions", app.resetPanels),
       item("Keyboard shortcuts", () => app.show("Shortcuts"), "?"),
     ],
     Image: [
@@ -235,21 +241,27 @@ export function commands(app: Workspace) {
     Effects: [
       item(
         app.lastFilter
-          ? "Reopen " + app.lastFilter.kind
+          ? "Repeat " + app.lastFilter.kind
           : "Last adjustment or effect",
-        () => {
-          app.filter = app.lastFilter!.kind;
-          app.show("Filter");
-        },
+        app.repeatFilter,
         "Ctrl+F",
-        !app.lastFilter,
+        !app.lastFilter || app.repeating,
       ),
-      ...Object.keys(effects).map(filter),
+      ...Object.entries(effectGroups).map(([group, names]) =>
+        item(group, () => {}, "", false, undefined, names.map(filter)),
+      ),
     ],
   };
 }
 export type Menus = ReturnType<typeof commands>;
-export type Command = Menus["File"][number];
+export type Command = {
+  label: string;
+  action: () => unknown;
+  key: string;
+  disabled: boolean;
+  checked?: boolean;
+  children?: Command[];
+};
 export function invoke(app: Workspace, c: Command) {
   if (c.disabled) return;
   app.menu = null;
@@ -404,6 +416,11 @@ export function shortcuts(a: Workspace, e: KeyboardEvent) {
       if (t) {
         t.x += dx * n;
         t.y += dy * n;
+      } else if (a.shape || a.curve || a.gradient) {
+        for (const p of (a.shape ?? a.curve ?? a.gradient)!.points) {
+          p.x += dx * n;
+          p.y += dy * n;
+        }
       } else if (
         !a.space &&
         (a.tool === "movePixels" ||

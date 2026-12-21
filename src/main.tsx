@@ -1,3 +1,6 @@
+import { library } from "./app/library";
+import { Thumbnail } from "./app/extras";
+import { shapePaths } from "./core/shapes";
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import {
@@ -27,10 +30,88 @@ import { Icon, Panels, Wells } from "./app/panels";
 import { Dialogs } from "./app/dialogs";
 import { Select } from "./app/select";
 import { ShapePreview } from "./app/shape-preview";
-import { css, font } from "./core/drawing";
+import { font } from "./core/drawing";
 import "./styles.css";
 
 const a = new Workspace();
+function EffectGroup({ item }: { item: import("./app/commands").Command }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
+  const keyboard = useRef(false);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const menu = popup.current!,
+      button = anchor.current!,
+      box = button.getBoundingClientRect();
+    menu.style.top =
+      Math.max(4, Math.min(box.top - 6, innerHeight - menu.offsetHeight - 4)) +
+      "px";
+    menu.style.left =
+      Math.max(
+        0,
+        box.right + menu.offsetWidth <= innerWidth
+          ? box.right - 1
+          : box.left - menu.offsetWidth + 1,
+      ) + "px";
+    if (keyboard.current) menu.querySelector("button")?.focus();
+    keyboard.current = false;
+  }, [open]);
+  return (
+    <div
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+      onFocusOut={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setOpen(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowRight" || e.key === "Enter" || e.key === " ") {
+          if (e.target !== anchor.current) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (open) popup.current?.querySelector("button")?.focus();
+          else {
+            keyboard.current = true;
+            setOpen(true);
+          }
+        } else if (open && (e.key === "ArrowLeft" || e.key === "Escape")) {
+          e.preventDefault();
+          e.stopPropagation();
+          setOpen(false);
+          anchor.current?.focus();
+        }
+      }}
+    >
+      <button
+        ref={anchor}
+        role="menuitem"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+      >
+        {item.label}
+        <span class="submenu-arrow" aria-hidden="true" />
+      </button>
+      {open && (
+        <div
+          class="effect-submenu"
+          role="menu"
+          aria-label={item.label}
+          ref={popup}
+        >
+          {item.children!.map((child) => (
+            <button role="menuitem" onClick={() => invoke(a, child)}>
+              <span class="menu-item-icon">
+                <MenuArtwork label={child.label} />
+              </span>
+              {child.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 function Menu({ menus }: { menus: Menus }) {
   return (
     <nav
@@ -70,9 +151,11 @@ function Menu({ menus }: { menus: Menus }) {
                 e.preventDefault();
                 e.stopPropagation();
                 const buttons = Array.from(
-                    e.currentTarget.querySelectorAll<HTMLButtonElement>(
-                      "button:enabled",
-                    ),
+                    (e.target as HTMLElement)
+                      .closest("[role=menu]")!
+                      .querySelectorAll<HTMLButtonElement>(
+                        ":scope > button:enabled, :scope > div > button:enabled",
+                      ),
                   ),
                   i = buttons.indexOf(
                     document.activeElement as HTMLButtonElement,
@@ -83,20 +166,24 @@ function Menu({ menus }: { menus: Menus }) {
                 ]?.focus();
               }}
             >
-              {menus[name].map((item) => (
-                <button
-                  role="menuitem"
-                  disabled={item.disabled}
-                  onClick={() => invoke(a, item)}
-                >
-                  <span class="menu-item-icon">
-                    <MenuArtwork label={item.label} />
-                  </span>
-                  <span class="menu-check">{item.checked ? "✓" : ""}</span>
-                  {item.label}
-                  <kbd>{item.key}</kbd>
-                </button>
-              ))}
+              {menus[name].map((item) =>
+                item.children ? (
+                  <EffectGroup item={item} />
+                ) : (
+                  <button
+                    role="menuitem"
+                    disabled={item.disabled}
+                    onClick={() => invoke(a, item)}
+                  >
+                    <span class="menu-item-icon">
+                      <MenuArtwork label={item.label} />
+                    </span>
+                    <span class="menu-check">{item.checked ? "✓" : ""}</span>
+                    {item.label}
+                    <kbd>{item.key}</kbd>
+                  </button>
+                ),
+              )}
             </div>
           )}
         </div>
@@ -173,6 +260,7 @@ function Top({ menus }: { menus: Menus }) {
               title={doc.name}
               onClick={() => a.run(() => a.switchTo(doc))}
             >
+              {a.prefs.thumbnails && <Thumbnail state={doc.state} />}
               {doc.dirty && <i />}
               <span>{doc.name}</span>
               <small>
@@ -199,9 +287,51 @@ function Top({ menus }: { menus: Menus }) {
     </>
   );
 }
+function EndpointPreview({ style, start }: { style: string; start: boolean }) {
+  const arrow = style === "Arrow" || style === "Open arrow";
+  return (
+    <svg
+      class="endpoint-preview"
+      width="20"
+      height="12"
+      viewBox="0 0 30 18"
+      aria-hidden="true"
+    >
+      <g transform={start ? "translate(30 0) scale(-1 1)" : undefined}>
+        {!arrow && <path d="M22 1V17" stroke="#8ca5be" strokeDasharray="2 2" />}
+        <path
+          d={style === "Open arrow" ? "M4 9H26" : arrow ? "M4 9H20" : "M4 9H22"}
+          stroke="#326a9e"
+          strokeWidth={arrow ? 3 : 6}
+          strokeLinecap={
+            style === "Round" ? "round" : style === "Square" ? "square" : "butt"
+          }
+        />
+        {arrow && (
+          <path
+            d="M15 2L27 9L15 16"
+            fill={style === "Arrow" ? "#326a9e" : "none"}
+            stroke="#326a9e"
+            strokeLinejoin="round"
+            strokeWidth={style === "Arrow" ? 1 : 3}
+          />
+        )}
+      </g>
+    </svg>
+  );
+}
 function Options() {
+  const [draft, setDraft] = useState<{ key: string; value: string } | null>(
+    null,
+  );
   const o = a.opt,
     t = a.tool;
+  const draftInk = a.text ?? a.shape ?? a.curve ?? a.bucket;
+  const opacityInk = draftInk
+    ? draftInk.reverse
+      ? o.secondary
+      : o.primary
+    : a.ink;
   const pick = (
     label: string,
     value: string,
@@ -216,7 +346,12 @@ function Options() {
         options={items.map((v) => ({
           value: v,
           label: v,
-          icon: label === "Shape" ? <ShapePreview shape={v} /> : undefined,
+          icon:
+            label === "Shape" ? (
+              <ShapePreview shape={v} />
+            ) : label === "Start" || label === "End" ? (
+              <EndpointPreview style={v} start={label === "Start"} />
+            ) : undefined,
         }))}
         onChange={(v) => {
           action(v);
@@ -225,38 +360,38 @@ function Options() {
       />
     </label>
   );
-  const slide = (
+  const numericOption = (
     label: string,
     n: number,
     max: number,
     change: (v: number) => void,
     min = 0,
+    unit = min ? "px" : "%",
   ) => (
     <label>
       {label}
-      <input
-        type="range"
-        aria-label={label}
-        min={min}
-        max={max}
-        value={n}
-        onInput={(e) => {
-          change(e.currentTarget.valueAsNumber);
-          a.update();
-        }}
-      />
+      {label === "Tolerance" && (t === "wand" || t === "bucket") && (
+        <input
+          type="range"
+          aria-label={label}
+          min={min}
+          max={max}
+          value={n}
+          onInput={(e) => {
+            change(e.currentTarget.valueAsNumber);
+            a.update();
+          }}
+        />
+      )}
       <input
         type="number"
         aria-label={label + " value"}
+        onFocus={(e) => e.currentTarget.select()}
         min={min}
         max={max}
         value={n}
         onInput={(e) => {
-          if (
-            t === "wand" &&
-            e.currentTarget.validity.valid &&
-            e.currentTarget.value !== ""
-          ) {
+          if (e.currentTarget.validity.valid && e.currentTarget.value !== "") {
             change(e.currentTarget.valueAsNumber);
             a.update();
           }
@@ -271,7 +406,7 @@ function Options() {
           a.update();
         }}
       />
-      {min ? "px" : "%"}
+      {unit}
     </label>
   );
   const choices = (
@@ -279,6 +414,61 @@ function Options() {
     items: string[],
     k: "shape" | "style" | "gradient" | "font" | "line" | "dash",
   ) => pick(label, o[k], items, (v) => (o[k] = v));
+  const dimension = (
+    label: string,
+    k:
+      | "radius"
+      | "selectionWidth"
+      | "selectionHeight"
+      | "ratioWidth"
+      | "ratioHeight",
+    min = 1,
+  ) => (
+    <label>
+      {label}
+      <input
+        type="number"
+        class="dimension"
+        min={min}
+        max={12000}
+        aria-label={label}
+        value={draft?.key === k ? draft.value : o[k]}
+        onClick={(e) => e.currentTarget.select()}
+        onFocus={(e) => e.currentTarget.select()}
+        onInput={(e) => {
+          const input = e.currentTarget;
+          setDraft({ key: k, value: input.value });
+          if (Number.isFinite(input.valueAsNumber)) {
+            o[k] = Math.max(
+              min,
+              Math.min(12000, Math.round(input.valueAsNumber)),
+            );
+            a.update();
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+        onBlur={() => setDraft(null)}
+      />
+      {k.startsWith("ratio") ? "" : "px"}
+    </label>
+  );
+  const toggle = (
+    label: string,
+    key: "underline" | "antialias" | "transparency",
+  ) => (
+    <button
+      aria-pressed={o[key]}
+      onClick={() => {
+        o[key] = !o[key];
+        a.update();
+      }}
+    >
+      {label}
+    </button>
+  );
+  const caps = ["Flat", "Round", "Square", "Arrow", "Open arrow"];
   const movable = t === "movePixels" || t === "moveSelection";
   return (
     <div class="options">
@@ -299,7 +489,12 @@ function Options() {
         </div>
       )}
       {a.paste ? (
-        <span>Drag to position the pasted image</span>
+        <>
+          <span>
+            Drag to move · Resize with handles · Rotate with the green dot
+          </span>
+          {toggle("Antialias", "antialias")}
+        </>
       ) : (
         <>
           {a.selectionTool &&
@@ -310,7 +505,7 @@ function Options() {
               (v) => (a.combine = v as typeof a.combine),
             )}
           {["wand", "bucket", "recolor"].includes(t) &&
-            slide("Tolerance", o.tolerance, 100, a.setTolerance)}
+            numericOption("Tolerance", o.tolerance, 100, a.setTolerance)}
           {["wand", "bucket"].includes(t) &&
             pick(
               "Area",
@@ -318,30 +513,56 @@ function Options() {
               ["Contiguous", "Global"],
               (v) => (o.global = v === "Global"),
             )}
+          {["select", "ellipseSelect"].includes(t) && (
+            <>
+              {pick(
+                "Constraint",
+                o.selectionMode,
+                ["Free", "Fixed ratio", "Fixed size"],
+                (v) => (o.selectionMode = v),
+              )}
+              {o.selectionMode === "Fixed size" && (
+                <>
+                  {dimension("Width", "selectionWidth")}
+                  {dimension("Height", "selectionHeight")}
+                </>
+              )}
+              {o.selectionMode === "Fixed ratio" && (
+                <>
+                  {dimension("Width", "ratioWidth")} :{" "}
+                  {dimension("Height", "ratioHeight")}
+                </>
+              )}
+            </>
+          )}
+          {t === "eyedropper" &&
+            pick(
+              "After picking",
+              o.afterPick,
+              ["Stay", "Previous tool", "Paintbrush"],
+              (v) => (o.afterPick = v),
+            )}
+          {t === "gradient" && toggle("Transparency", "transparency")}
           {t === "gradient" &&
             choices("Type", ["Linear", "Radial", "Conical"], "gradient")}
           {t === "shapes" && (
             <>
-              {choices(
-                "Shape",
-                [
-                  "Rectangle",
-                  "Rounded rectangle",
-                  "Ellipse",
-                  "Triangle",
-                  "Diamond",
-                  "Pentagon",
-                  "Hexagon",
-                  "Star",
-                ],
-                "shape",
-              )}
+              {choices("Shape", Object.keys(shapePaths), "shape")}
+              {o.shape === "Rounded rectangle" &&
+                dimension("Radius", "radius", 0)}
               {choices("Style", ["Outline", "Fill", "Both"], "style")}
             </>
           )}
-          {t === "line" && choices("Type", ["Straight", "Curve"], "line")}
+          {t === "line" &&
+            pick("Type", o.line, ["Straight", "Curve"], (v) => a.setLine(v))}
           {["line", "shapes"].includes(t) &&
             choices("Stroke", ["Solid", "Dashed", "Dotted"], "dash")}
+          {t === "line" && (
+            <>
+              {pick("Start", o.startCap, caps, (v) => (o.startCap = v))}
+              {pick("End", o.endCap, caps, (v) => (o.endCap = v))}
+            </>
+          )}
           {t === "text" && (
             <>
               {choices(
@@ -359,7 +580,13 @@ function Options() {
                 ],
                 "font",
               )}
-              {slide("Size", o.fontSize, 500, (v) => (o.fontSize = v), 1)}
+              {numericOption(
+                "Size",
+                o.fontSize,
+                500,
+                (v) => (o.fontSize = v),
+                1,
+              )}
               <button
                 title="Bold"
                 aria-pressed={o.bold}
@@ -380,6 +607,23 @@ function Options() {
               >
                 <i>I</i>
               </button>
+              {toggle("Underline", "underline")}
+              {numericOption(
+                "Letter spacing",
+                o.tracking,
+                50,
+                (v) => (o.tracking = v),
+                0,
+                "px",
+              )}
+              {numericOption(
+                "Line height",
+                o.leading,
+                300,
+                (v) => (o.leading = v),
+                50,
+                "%",
+              )}
               {pick(
                 "Align",
                 o.align,
@@ -390,15 +634,15 @@ function Options() {
           )}
           {["brush", "clone", "recolor", "eraser", "line", "shapes"].includes(
             t,
-          ) && slide("Size", o.size, 500, (v) => (o.size = v), 1)}
+          ) && numericOption("Size", o.size, 500, (v) => (o.size = v), 1)}
           {["brush", "clone", "eraser"].includes(t) &&
-            slide("Hardness", o.hardness, 100, (v) => (o.hardness = v))}
+            numericOption("Hardness", o.hardness, 100, (v) => (o.hardness = v))}
           {(a.stroke || ["line", "shapes", "text", "bucket"].includes(t)) &&
-            slide(
+            numericOption(
               "Opacity",
-              o.primary.alpha,
+              opacityInk.alpha,
               100,
-              (v) => (o.primary.alpha = v),
+              (v) => (opacityInk.alpha = v),
             )}
           {t === "eyedropper" &&
             pick(
@@ -406,6 +650,57 @@ function Options() {
               o.merged ? "All layers" : "Active layer",
               ["All layers", "Active layer"],
               (v) => (o.merged = v === "All layers"),
+            )}
+          {["brush", "clone", "eraser", "recolor"].includes(t) && (
+            <>
+              {numericOption(
+                "Smoothing",
+                o.smoothing,
+                95,
+                (v) => (o.smoothing = v),
+              )}
+              {numericOption(
+                "Spacing",
+                o.spacing,
+                300,
+                (v) => (o.spacing = v),
+                1,
+                "%",
+              )}
+            </>
+          )}
+          {[
+            "brush",
+            "eraser",
+            "clone",
+            "recolor",
+            "text",
+            "line",
+            "shapes",
+          ].includes(t) && toggle("Antialias", "antialias")}
+          {([
+            "brush",
+            "pencil",
+            "clone",
+            "recolor",
+            "text",
+            "bucket",
+            "line",
+            "shapes",
+          ].includes(t) ||
+            (t === "gradient" && !o.transparency)) &&
+            pick(
+              "Blend",
+              o.blend,
+              [
+                "Normal",
+                "Multiply",
+                "Screen",
+                "Darken",
+                "Lighten",
+                "Difference",
+              ],
+              (v) => (o.blend = v),
             )}
           {movable && (
             <>
@@ -449,6 +744,7 @@ function TextDraft() {
   useLayoutEffect(() => ref.current?.focus({ preventScroll: true }), [t]);
   const ctx = document.createElement("canvas").getContext("2d")!;
   ctx.font = font(o);
+  ctx.letterSpacing = o.tracking + "px";
   const lines = t.value.split("\n"),
     width = Math.max(20, ...lines.map((l) => ctx.measureText(l).width)) + 6;
   const offset =
@@ -470,10 +766,11 @@ function TextDraft() {
         value={t.value}
         style={{
           font: font(o),
-          lineHeight: "1.25",
+          lineHeight: String(o.leading / 100),
+          letterSpacing: o.tracking + "px",
           width,
-          height: lines.length * o.fontSize * 1.25 + 2,
-          color: css(t.reverse ? o.secondary : o.primary),
+          height: (lines.length * o.fontSize * o.leading) / 100 + 2,
+          color: "transparent",
           textAlign: o.align,
         }}
         onInput={(e) => {
@@ -510,17 +807,24 @@ function Status() {
       ? "Drag to clone · Alt-click to reset source"
       : "Alt-click a source, then drag to clone",
     line: a.curve
-      ? "Drag the handles to bend the curve · Enter to finish"
+      ? "Drag handles to edit · Shift-drag away from handles to move · Enter to finish"
       : "Shift snaps to 15° increments",
     gradient: a.gradient
       ? "Drag either dot to adjust the gradient · Enter to finish"
       : "Drag to set the gradient · Shift snaps to 15° increments",
-    shapes: "Shift constrains proportions · Alt draws an ellipse",
+    brush: "Right-drag to paint with the secondary color",
+    pencil: "Right-drag to draw with the secondary color",
+    bucket: "Click to fill · Adjust tolerance and color · Enter to finish",
+    shapes: a.shape
+      ? "Drag inside to move · Green dot rotates · Shift snaps · Enter to finish"
+      : "Right-drag for secondary color · Shift constrains proportions · Alt draws an ellipse",
     text: "Shift+Enter for a new line · Enter to finish",
     zoom: "Click to zoom in · Right-click to zoom out",
     lasso: "Drag around the area to select",
+    moveSelection:
+      "Drag the green dot to rotate the outline · Shift snaps to 15°",
     movePixels:
-      "Drag to move · Drag corners to scale · Shift locks proportions",
+      "Drag corners to scale · Green dot rotates · Shift locks proportions or snaps to 15°",
     eyedropper: "Click for primary · Right-click for secondary",
     wand: "Adjust tolerance to refine the selection · Shift selects matching colors everywhere",
   };
@@ -542,11 +846,25 @@ function Status() {
       </span>
       {s && (
         <span>
-          Selection {s.width} × {s.height}
+          Selection {a.measure(s.width)} × {a.measure(s.height)} {a.unit}
         </span>
       )}
       <span>
-        {a.paper.width} × {a.paper.height} px
+        {a.measure(a.paper.width)} × {a.measure(a.paper.height)}
+      </span>
+      <span class="status-units" title="Display units · 96 pixels per inch">
+        <Select
+          label="Display units"
+          value={a.unit}
+          options={["px", "in", "cm", "mm"].map((value) => ({
+            value,
+            label: value,
+          }))}
+          onChange={(value) => {
+            a.unit = value as typeof a.unit;
+            a.update();
+          }}
+        />
       </span>
       <button title="Zoom out" onClick={() => a.zoom(0.8)}>
         <Icon icon={faMagnifyingGlassMinus} />
@@ -580,6 +898,34 @@ function App() {
     left: number;
     top: number;
   } | null>(null);
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle("dark", a.prefs.dark);
+  }, [a.prefs.dark]);
+  useEffect(() => {
+    library
+      .backups()
+      .then((rows) => {
+        a.backups = rows;
+        if (
+          a.prefs.recovery &&
+          rows.length &&
+          !a.modal &&
+          !a.drag &&
+          !a.doc.dirty
+        )
+          a.show("Recover projects");
+        else a.update();
+      })
+      .catch(a.storageError);
+    const interval = setInterval(a.checkpoint, 2500);
+    window.addEventListener("pagehide", a.checkpoint);
+    document.addEventListener("visibilitychange", a.checkpoint);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("pagehide", a.checkpoint);
+      document.removeEventListener("visibilitychange", a.checkpoint);
+    };
+  }, []);
   a.refresh = () => setTick((v) => v + 1);
   useLayoutEffect(() => {
     const down = (e: KeyboardEvent) => shortcuts(a, e),
@@ -743,7 +1089,9 @@ function App() {
             onContextMenu={(e) => e.preventDefault()}
           />
           {a.text && <TextDraft />}
-          {(a.showLayers || a.showHistory || a.showColors) && <Panels a={a} />}
+          {(a.showLayers || a.showHistory || a.showColors) && (
+            <Panels key={a.panelVersion} a={a} />
+          )}
         </main>
       </div>
       {toolTip && (
@@ -766,7 +1114,7 @@ function App() {
           multiple
           type="file"
           id={layer ? "layer-file" : "image-file"}
-          accept={"image/*" + (layer ? "" : ",.rasterproj,.json")}
+          accept={"image/*,.bmp,.tga" + (layer ? "" : ",.rasterproj,.json")}
           onChange={(e) => {
             void a.open(Array.from(e.currentTarget.files ?? []), layer);
             e.currentTarget.value = "";

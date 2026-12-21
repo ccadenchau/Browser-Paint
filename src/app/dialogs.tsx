@@ -1,5 +1,10 @@
-import { useEffect, useRef, useState } from "preact/hooks";
-import { filters } from "../core/filters";
+import { LibraryDialog, Preview } from "./extras";
+import { shadowRegion } from "../core/shadow";
+import { Angle, Position, TonePlot, histogramPath } from "./filter-controls";
+import { PaletteDialog } from "./palettes";
+import { defaultPalette } from "./panels";
+import { useLayoutEffect, useEffect, useRef, useState } from "preact/hooks";
+import { alignments, filters } from "../core/filters";
 import { Patch, readRegion } from "../core/raster";
 import { tools } from "./icons";
 import { Select } from "./select";
@@ -184,54 +189,90 @@ function FilterDialog({ a }: Props) {
         : params.map((p) => p[3]),
     ),
     [preview, toggle] = useState(true),
-    [ready, result] = useState<Patch | null>(null);
+    [frame, result] = useState<{ patch: Patch; values: number[] } | null>(null);
+  const [histogram, setHistogram] = useState("");
+  const angle = params.findIndex(([name]) => name === "Angle"),
+    position = params.findIndex(
+      ([name]) => name === "Center X (%)" || name === "Offset X",
+    );
   const invalid = kind === "Levels" && values[0] >= values[1];
-  useEffect(() => {
-    if (invalid) return;
-    const b = a.doc.bounds,
-      layer = a.doc.active;
+  const ready = !invalid && frame?.values === values ? frame.patch : null;
+  const request = useRef<(values: number[]) => void>(() => {});
+  useLayoutEffect(() => {
+    const layer = a.doc.active,
+      selection = a.state.selection;
+    const { bounds: b, mask } =
+      kind === "Drop shadow"
+        ? shadowRegion(a.doc.bounds, a.state, selection)
+        : { bounds: a.doc.bounds, mask: selection?.bits };
     if (b.width * b.height > 12_000_000) {
       a.notify(
         "Filters support up to 12 megapixels. Select a smaller area to continue.",
       );
-      a.modal = null;
+      a.dismiss();
       return;
     }
-    let worker: Worker | undefined;
-    const timer = setTimeout(() => {
-      worker = new Worker(
-        new URL("../core/filter.worker.ts", import.meta.url),
-        { type: "module" },
-      );
+    const worker = new Worker(
+      new URL("../core/filter.worker.ts", import.meta.url),
+      { type: "module" },
+    );
+    const original = readRegion(layer, b);
+    if (kind === "Curves" || kind === "Levels")
+      setHistogram(histogramPath(original, selection?.bits));
+    let first = true;
+    // Keep one render in flight and coalesce input to the latest pending settings.
+    let busy = false,
+      pending: number[] | undefined;
+    request.current = (settings) => {
+      if (busy) {
+        pending = settings;
+        return;
+      }
+      busy = true;
       worker.onmessage = ({ data }) => {
-        const patch = new Patch(layer);
-        patch.write(b, data, a.state.selection);
-        result(patch);
-        worker?.terminate();
+        if (!pending) {
+          const patch = new Patch(layer);
+          patch.write(b, data, kind === "Drop shadow" ? null : selection);
+          result({ patch, values: settings });
+        }
+        busy = false;
+        if (pending) {
+          const next = pending;
+          pending = undefined;
+          request.current(next);
+        }
       };
-      worker.onerror = () => {
-        a.dismiss();
-        a.notify("Could not calculate this preview.");
-      };
-      const image = readRegion(layer, b);
-      worker.postMessage(
-        { image, values, kind, mask: a.state.selection?.bits },
-        [image.data.buffer],
-      );
-    }, 60);
-    return () => {
-      clearTimeout(timer);
-      worker?.terminate();
+      if (first) {
+        worker.postMessage(
+          {
+            image: original,
+            values: settings,
+            kind,
+            mask,
+            preview: true,
+          },
+          [original.data.buffer],
+        );
+        first = false;
+      } else worker.postMessage({ values: settings, kind, preview: true });
     };
-  }, [values]);
-  useEffect(() => {
-    a.preview = preview ? ready?.layer : undefined;
-    a.draw();
+    worker.onerror = () => {
+      a.dismiss();
+      a.notify("Could not calculate this preview.");
+    };
     return () => {
+      worker.terminate();
       a.preview = undefined;
       a.draw();
     };
-  }, [ready, preview]);
+  }, [kind]);
+  useLayoutEffect(() => {
+    if (!invalid) request.current(values);
+  }, [values]);
+  useLayoutEffect(() => {
+    a.preview = preview ? frame?.patch.layer : undefined;
+    a.draw();
+  }, [frame, preview]);
   return (
     <form
       onSubmit={(e) => {
@@ -243,45 +284,94 @@ function FilterDialog({ a }: Props) {
         }
       }}
     >
-      {kind === "Curves" && (
-        <svg class="curve-plot" viewBox="0 0 256 256" aria-label="Tone curve">
-          <path
-            stroke="#ccd7e4"
-            fill="none"
-            d="M0 0H256V256H0Z M64 0V256 M128 0V256 M192 0V256 M0 64H256 M0 128H256 M0 192H256 M0 255L255 0"
-          />
-          <polyline
-            fill="none"
-            stroke="#196bd5"
-            stroke-width="3"
-            points={
-              "0,255 " +
-              values.map((v, i) => (i + 1) * 64 + "," + (255 - v)).join(" ") +
-              " 255,0"
-            }
-          />
-          {values.map((v, i) => (
-            <circle cx={(i + 1) * 64} cy={255 - v} r="6" fill="#196bd5" />
-          ))}
-        </svg>
+      {(kind === "Curves" || kind === "Levels") && (
+        <TonePlot
+          values={values}
+          set={set}
+          levels={kind === "Levels"}
+          histogram={histogram}
+        />
       )}
-      {params.map(([name, min, max], i) => (
-        <label class="filter-slider">
-          {name}
-          <input
-            type="range"
-            min={min}
-            max={max}
-            value={values[i]}
-            onInput={(e) => {
-              const n = e.currentTarget.valueAsNumber;
-              result(null);
-              set(values.map((v, k) => (k === i ? n : v)));
-            }}
+      {(angle >= 0 || position >= 0) && (
+        <div class="filter-pads">
+          {angle >= 0 && (
+            <Angle
+              values={values}
+              set={set}
+              index={angle}
+              min={params[angle][1]}
+              max={params[angle][2]}
+            />
+          )}
+          {position >= 0 && (
+            <Position values={values} set={set} index={position} kind={kind} />
+          )}
+        </div>
+      )}
+      {kind === "Drop shadow" && (
+        <p>
+          {a.state.selection
+            ? "The selection casts a shadow onto the surrounding layer."
+            : "Use a transparent layer or a solid background. For photos, select the object first."}
+        </p>
+      )}
+      {kind === "Alignment" ? (
+        <label>
+          Position
+          <Select
+            label="Position"
+            value={String(values[0])}
+            options={alignments.map((label, i) => ({
+              label,
+              value: String(i),
+            }))}
+            onChange={(v) => set([Number(v)])}
           />
-          <output>{values[i]}</output>
         </label>
-      ))}
+      ) : (
+        kind !== "Curves" &&
+        params.map(([name, min, max], i) => (
+          <div class="filter-slider">
+            <label for={"filter-" + i}>{name}</label>
+            <input
+              id={"filter-" + i}
+              type="range"
+              min={min}
+              max={max}
+              step={kind === "Exposure" || kind === "Straighten" ? 0.1 : 1}
+              value={values[i]}
+              onInput={(e) => {
+                const n = e.currentTarget.valueAsNumber;
+
+                set(values.map((v, k) => (k === i ? n : v)));
+              }}
+            />
+            <input
+              type="number"
+              aria-label={name + " value"}
+              min={min}
+              max={max}
+              step={kind === "Exposure" || kind === "Straighten" ? 0.1 : 1}
+              value={values[i]}
+              onInput={(e) => {
+                const el = e.currentTarget;
+                if (el.validity.valid && Number.isFinite(el.valueAsNumber))
+                  set(values.map((v, k) => (i === k ? el.valueAsNumber : v)));
+              }}
+              onBlur={(e) => (e.currentTarget.value = String(values[i]))}
+            />
+          </div>
+        ))
+      )}
+      {params.length > 0 && (
+        <button
+          class="filter-reset"
+          type="button"
+          onClick={() => set(params.map((p) => p[3]))}
+        >
+          Reset
+        </button>
+      )}
       <label>
         <input
           type="checkbox"
@@ -290,14 +380,7 @@ function FilterDialog({ a }: Props) {
         />{" "}
         Preview
       </label>
-      <p>
-        {invalid
-          ? "White point must exceed black point."
-          : ready
-            ? (a.state.selection ? "Selected pixels on " : "Active layer · ") +
-              a.doc.active.name
-            : "Preparing preview…"}
-      </p>
+      {invalid && <p role="alert">White point must exceed black point.</p>}
       <Actions a={a} disabled={!ready} />
     </form>
   );
@@ -378,6 +461,7 @@ function Other({ a }: Props) {
           <div class="key-list">
             {[
               ...tools,
+              { key: "Ctrl+F", label: "Repeat filter" },
               { key: "X", label: "Swap colors" },
               { key: "[ ]", label: "Brush size" },
               { key: "Esc", label: "Cancel draft" },
@@ -436,10 +520,12 @@ function Other({ a }: Props) {
                 { value: "png", label: "PNG" },
                 { value: "jpeg", label: "JPEG" },
                 { value: "webp", label: "WebP" },
+                { value: "bmp", label: "BMP" },
+                { value: "tga", label: "TGA" },
               ]}
             />
           </label>
-          {format !== "png" && (
+          {["jpeg", "webp"].includes(format) && (
             <label>
               Quality{" "}
               <input
@@ -453,8 +539,9 @@ function Other({ a }: Props) {
             </label>
           )}
           <p>
+            <Preview state={a.state} format={format} quality={quality} />{" "}
             {a.state.width} × {a.state.height} px ·{" "}
-            {format === "jpeg"
+            {["jpeg", "bmp"].includes(format)
               ? "Transparency will be filled with white."
               : "Preserves transparency."}
           </p>
@@ -502,7 +589,24 @@ export function Dialogs({ a }: Props) {
     );
     input?.focus();
     input?.select();
-    return () => d.close();
+    const clamp = () => {
+      const { width, height } = d.getBoundingClientRect();
+      setPosition(
+        (pos) =>
+          pos && {
+            left: Math.max(0, Math.min(pos.left, innerWidth - width)),
+            top: Math.max(0, Math.min(pos.top, innerHeight - height)),
+          },
+      );
+    };
+    const observer = new ResizeObserver(clamp);
+    observer.observe(d);
+    window.addEventListener("resize", clamp);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", clamp);
+      d.close();
+    };
   }, []);
   return (
     <dialog
@@ -528,43 +632,50 @@ export function Dialogs({ a }: Props) {
         if (e.target === ref.current) close();
       }}
     >
-      <div class="dialog-content">
-        <header
-          class="dialog-titlebar"
-          onPointerDown={(e) => {
-            if (e.button !== 0 || (e.target as HTMLElement).closest("button"))
-              return;
-            e.preventDefault();
-            e.currentTarget.setPointerCapture(e.pointerId);
-            const rect = ref.current!.getBoundingClientRect();
-            drag.current = {
-              id: e.pointerId,
-              x: e.clientX,
-              y: e.clientY,
-              left: rect.left,
-              top: rect.top,
-            };
-          }}
-          onPointerMove={(e) => {
-            const d = drag.current;
-            if (!d || d.id !== e.pointerId) return;
-            const rect = ref.current!.getBoundingClientRect();
-            setPosition({
-              left: Math.max(
-                0,
-                Math.min(innerWidth - rect.width, d.left + e.clientX - d.x),
-              ),
-              top: Math.max(
-                0,
-                Math.min(innerHeight - rect.height, d.top + e.clientY - d.y),
-              ),
-            });
-          }}
-          onPointerUp={(e) => {
-            if (drag.current?.id === e.pointerId) drag.current = null;
-          }}
-          onPointerCancel={() => (drag.current = null)}
-        >
+      <div
+        class="dialog-content"
+        onPointerDown={(e) => {
+          if (
+            e.button !== 0 ||
+            (e.target as HTMLElement).closest(
+              "button,input,select,textarea,label,a,.curve-plot,.angle-pad,.position-pad,[contenteditable]",
+            )
+          )
+            return;
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          const rect = ref.current!.getBoundingClientRect();
+          drag.current = {
+            id: e.pointerId,
+            x: e.clientX,
+            y: e.clientY,
+            left: rect.left,
+            top: rect.top,
+          };
+        }}
+        onPointerMove={(e) => {
+          const d = drag.current;
+          if (!d || d.id !== e.pointerId) return;
+          const rect = ref.current!.getBoundingClientRect();
+          setPosition({
+            left: Math.max(
+              0,
+              Math.min(innerWidth - rect.width, d.left + e.clientX - d.x),
+            ),
+            top: Math.max(
+              0,
+              Math.min(innerHeight - rect.height, d.top + e.clientY - d.y),
+            ),
+          });
+        }}
+        onPointerUp={(e) => {
+          if (drag.current?.id === e.pointerId) drag.current = null;
+        }}
+        onLostPointerCapture={(e) => {
+          if (drag.current?.id === e.pointerId) drag.current = null;
+        }}
+      >
+        <header class="dialog-titlebar" title="Drag to move">
           <h2>{title ?? "paint.net (browser)"}</h2>
           <button aria-label="Close" onClick={close}>
             ×
@@ -577,6 +688,12 @@ export function Dialogs({ a }: Props) {
               OK
             </button>
           </footer>
+        ) : ["Settings", "Recover projects", "Open Recent"].includes(
+            a.modal,
+          ) ? (
+          <LibraryDialog a={a} />
+        ) : a.modal === "Palettes" ? (
+          <PaletteDialog a={a} defaults={defaultPalette} />
         ) : a.modal === "Filter" ? (
           <FilterDialog a={a} />
         ) : ["New image", "Canvas size", "Resize image"].includes(a.modal) ? (

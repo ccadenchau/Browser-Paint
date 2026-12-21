@@ -1,4 +1,6 @@
 import {
+  renderRegion,
+  extent,
   blends,
   blank,
   makeLayer,
@@ -181,6 +183,11 @@ export function parseProject(raw: string): DocumentState {
   return { width, height, activeLayerId, layers, selection: null };
 }
 export async function bitmapCanvas(file: Blob) {
+  if (
+    file.type === "image/x-tga" ||
+    (file instanceof File && /\.tga$/i.test(file.name))
+  )
+    return readTga(file);
   const bitmap = await createImageBitmap(file);
   try {
     const ctx = surface(bitmap.width, bitmap.height);
@@ -230,4 +237,87 @@ export function download(blob: Blob, name: string) {
   a.href = url;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+// Uncompressed true-color TGA, including both horizontal and vertical origins.
+async function readTga(file: Blob) {
+  const bytes = new Uint8Array(await file.arrayBuffer()),
+    header = new DataView(bytes.buffer);
+  const w = header.getUint16(12, true),
+    h = header.getUint16(14, true),
+    stride = bytes[16] / 8;
+  validateSize(w, h);
+  let offset = 18 + bytes[0];
+  if (
+    bytes[1] ||
+    bytes[2] !== 2 ||
+    ![3, 4].includes(stride) ||
+    bytes[17] & 192 ||
+    offset + w * h * stride > bytes.length
+  )
+    throw Error("Expected an uncompressed 24 or 32-bit TGA.");
+  const ctx = surface(w, h),
+    image = ctx.createImageData(w, h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++, offset += stride) {
+      const i =
+        4 *
+        ((bytes[17] & 32 ? y : h - y - 1) * w +
+          (bytes[17] & 16 ? w - x - 1 : x));
+      image.data[i] = bytes[offset + 2];
+      image.data[i + 1] = bytes[offset + 1];
+      image.data[i + 2] = bytes[offset];
+      image.data[i + 3] =
+        stride === 4 && bytes[17] & 15 ? bytes[offset + 3] : 255;
+    }
+  ctx.putImageData(image, 0, 0);
+  return ctx.canvas;
+}
+
+export async function encodeImage(
+  doc: DocumentState,
+  format: string,
+  quality: number,
+) {
+  const ctx = renderRegion(doc.layers, extent(doc)),
+    { width: w, height: h } = doc;
+  if (format === "jpeg" || format === "bmp") {
+    ctx.globalCompositeOperation = "destination-over";
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, w, h);
+  }
+  if (format !== "bmp" && format !== "tga")
+    return blobFrom(ctx.canvas, "image/" + format, quality);
+  const bmp = format === "bmp",
+    start = bmp ? 54 : 18,
+    row = bmp ? Math.ceil((w * 3) / 4) * 4 : w * 4;
+  const bytes = new Uint8Array(start + h * row),
+    header = new DataView(bytes.buffer);
+  if (bmp) {
+    bytes.set([66, 77]);
+    header.setUint32(2, bytes.length, true);
+    bytes[10] = 54;
+    bytes[14] = 40;
+    header.setUint32(18, w, true);
+    header.setUint32(22, h, true);
+    bytes[26] = 1;
+    bytes[28] = 24;
+  } else {
+    bytes[2] = 2;
+    header.setUint16(12, w, true);
+    header.setUint16(14, h, true);
+    bytes[16] = 32;
+    bytes[17] = 8;
+  }
+  const pixels = ctx.getImageData(0, 0, w, h).data;
+  for (let y = 0; y < h; y++) {
+    let j = start + (h - y - 1) * row;
+    for (let i = y * w * 4; i < (y + 1) * w * 4; i += 4) {
+      bytes[j++] = pixels[i + 2];
+      bytes[j++] = pixels[i + 1];
+      bytes[j++] = pixels[i];
+      if (!bmp) bytes[j++] = pixels[i + 3];
+    }
+  }
+  return new Blob([bytes], { type: bmp ? "image/bmp" : "image/x-tga" });
 }

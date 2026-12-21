@@ -289,7 +289,7 @@ function hsv(h: number, s: number, v: number) {
     }),
   );
 }
-const palette = Array.from({ length: 96 }, (_, i) => {
+export const defaultPalette = Array.from({ length: 96 }, (_, i) => {
   const row = Math.floor(i / 16),
     col = i % 16;
   return row === 0
@@ -432,6 +432,13 @@ function Colors({ a }: Props) {
             }}
           />
         </label>
+        <button
+          title="Manage palettes"
+          aria-label="Manage palettes"
+          onClick={() => a.show("Palettes")}
+        >
+          <Icon icon={faPalette} />
+        </button>
       </div>
       <div class="color-body">
         <div
@@ -517,7 +524,9 @@ function Colors({ a }: Props) {
         </div>
       </div>
       <div class="palette">
-        {palette.map((c) => (
+        {(
+          a.palettes.items[a.palettes.active - 1]?.colors ?? defaultPalette
+        ).map((c) => (
           <button
             style={{ background: c }}
             title={c.toUpperCase()}

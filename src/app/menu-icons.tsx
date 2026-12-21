@@ -95,6 +95,27 @@ const spark = shape(
 );
 
 const file = {
+  "Open Recent": (
+    <>
+      {page}
+      {dot(10.5, 10.5, 5, gold, ink)}
+      {line("M10.5 7V11L13 12")}
+    </>
+  ),
+  "Recover projects": (
+    <>
+      {stack}
+      {arrow}
+    </>
+  ),
+  Settings: (
+    <>
+      {line("M1 3H15M1 8H15M1 13H15")}
+      {dot(5, 3, 2, blue, ink)}
+      {dot(11, 8, 2, gold, ink)}
+      {dot(7, 13, 2, teal, ink)}
+    </>
+  ),
   "New image": (
     <>
       {page}
@@ -247,6 +268,12 @@ const edit = {
 };
 
 const view = {
+  Rulers: (
+    <>
+      {shape("M1 1H15V6H6V15H1Z", gold)}
+      {line("M4 1V4M8 1V3M12 1V4M1 8H3M1 12H4", ink, 1)}
+    </>
+  ),
   "Zoom in": (
     <>
       {glass}
@@ -308,6 +335,12 @@ const view = {
       {dot(8, 4, 1.7, blue)}
       {dot(12, 5, 1.4, green)}
       {dot(6, 11, 1.7, violet)}
+    </>
+  ),
+  "Reset window positions": (
+    <>
+      {shape("M1 2H15V14H1Z", sky)}
+      {shape("M3 4H6V10H3ZM9 4H13V7H9ZM9 9H13V12H9Z", blue)}
     </>
   ),
   "Keyboard shortcuts": (
@@ -449,6 +482,162 @@ const layers = {
 };
 
 const filters = {
+  "Highlights and Shadows": (
+    <>
+      {dot(6, 6, 5, gold)}
+      {dot(10, 10, 5, ink)}
+    </>
+  ),
+  Linocut: (
+    <>
+      {shape("M1 1H15V15H1Z", ink)}
+      {line("M2 7L7 2M3 12L12 3M8 14L14 8", paper)}
+    </>
+  ),
+  Mosaic: (
+    <>
+      {shape("M1 1H7V7H1ZM9 9H15V15H9Z", blue)}
+      {shape("M9 1H15V7H9ZM1 9H7V15H1Z", gold)}
+    </>
+  ),
+  Pointillism: (
+    <>
+      {dot(4, 5, 3, red)}
+      {dot(11, 4, 3, teal)}
+      {dot(8, 11, 4, gold)}
+    </>
+  ),
+  "Stained glass": (
+    <>
+      {shape("M1 1H15L10 10L1 7Z", teal)}
+      {shape("M1 7L10 10L15 1V15H1Z", violet)}
+    </>
+  ),
+  "Bokeh blur": (
+    <>
+      {dot(6, 6, 5, sky)}
+      {dot(10, 10, 5, violet)}
+      {dot(9, 5, 3, paper)}
+    </>
+  ),
+  "Fragment blur": (
+    <>
+      {dot(4, 8, 3, teal)}
+      {dot(12, 8, 3, blue)}
+      {dot(8, 4, 3, sky)}
+      {dot(8, 12, 3, sky)}
+    </>
+  ),
+  "Sketch blur": (
+    <>
+      {line("M2 8L8 2M3 12L13 2M7 14L14 7", sky, 3)}
+      {line("M4 11L11 4", ink)}
+    </>
+  ),
+  "Median blur": (
+    <>
+      {dot(8, 8, 7, sky)}
+      {dot(8, 8, 4, blue)}
+    </>
+  ),
+  "Square blur": (
+    <>
+      {shape("M1 1H15V15H1Z", sky)}
+      {shape("M4 4H12V12H4Z", teal)}
+    </>
+  ),
+  "Quantize / Dither": (
+    <>
+      {line("M3 2V14", red, 4)}
+      {line("M8 2V14", green, 4)}
+      {line("M13 2V14", blue, 4)}
+    </>
+  ),
+  Crystalize: (
+    <>
+      {shape("M1 6L7 1L15 6L8 15Z", sky)}
+      {shape("M1 6H15L8 15Z", violet)}
+    </>
+  ),
+  Dents: (
+    <>
+      {shape("M1 2Q9 7 15 2V14Q7 9 1 14Z", teal)}
+      {dot(8, 8, 2, paper)}
+    </>
+  ),
+  Morphology: (
+    <>
+      {dot(6, 8, 5, sky)}
+      {dot(10, 8, 6, blue)}
+    </>
+  ),
+  "Polar inversion": (
+    <>
+      {dot(8, 8, 7, ink)}
+      {line("M8 8Q13 3 13 9Q9 17 3 9Q1 3 10 2", sky)}
+    </>
+  ),
+  Spherize: (
+    <>
+      {dot(8, 8, 7, blue)}
+      {dot(6, 5, 3, sky)}
+    </>
+  ),
+  Waves: (
+    <>
+      {line("M1 5Q5 1 8 5T15 5", blue, 2)}
+      {line("M1 11Q5 7 8 11T15 11", teal, 2)}
+    </>
+  ),
+  "Red eye removal": (
+    <>
+      {shape("M1 8Q8 -2 15 8Q8 18 1 8Z", paper)}
+      {dot(8, 8, 4, red)}
+    </>
+  ),
+  Straighten: (
+    <>
+      {shape("M1 6L13 2L15 10L3 14Z", sky)}
+      {line("M1 8H15", orange, 2)}
+    </>
+  ),
+  "Julia fractal": (
+    <>
+      {dot(8, 8, 5, violet)}
+      {dot(4, 4, 3, teal)}
+      {dot(12, 12, 3, teal)}
+    </>
+  ),
+  Turbulence: (
+    <>
+      {line("M2 13Q1 2 10 3T8 13Q3 12 8 7", blue, 3)}
+      {dot(8, 7, 2, gold)}
+    </>
+  ),
+  Halftone: (
+    <>
+      {dot(4, 4, 3, ink)}
+      {dot(12, 4, 3, blue)}
+      {dot(4, 12, 2, blue)}
+      {dot(12, 12, 1, ink)}
+    </>
+  ),
+
+  Exposure: (
+    <>
+      {shape("M1 1H15V15H1Z", paper)}
+      {shape("M1 15L15 1V15Z", blue)}
+      {line("M3 5H7M5 3V7", ink)}
+      {line("M9 12H13", paper)}
+    </>
+  ),
+  "Temperature and Tint": (
+    <>
+      {shape("M1 2H7V14H1Z", sky)}
+      {shape("M9 2H15V14H9Z", orange)}
+      {dot(8, 8, 3, red, ink)}
+    </>
+  ),
   "Brightness / Contrast": (
     <>
       {line("M8 1V15M1 8H15M3 3L13 13M3 13L13 3", orange, 2)}
@@ -519,6 +708,167 @@ const filters = {
       {shape("M1 1H15V15H1Z", gold)}
       {shape("M1 15V9H5V5H10V1H15V15Z", red)}
       {shape("M5 15V12H10V8H15V15Z", violet)}
+    </>
+  ),
+  Alignment: (
+    <>
+      {line("M8 1V15", red)}
+      {shape("M2 3H14V7H2Z", sky)}
+      {shape("M4 9H12V13H4Z", blue)}
+    </>
+  ),
+  "Drop shadow": (
+    <>
+      {shape("M5 5H15V15H5Z", "#8495aa", "none")}
+      {shape("M1 1H11V11H1Z", gold)}
+    </>
+  ),
+  "Motion blur": (
+    <>
+      {line("M1 4H11M3 8H10M1 12H11", sky, 2)}
+      {line("M6 5H12M5 11H12", blue, 2)}
+      {dot(11, 8, 4, teal, ink)}
+    </>
+  ),
+  "Radial blur": (
+    <>
+      {line("M2 8A6 6 0 0 1 12 3", blue, 2.5)}
+      {line("M14 8A6 6 0 0 1 4 13", teal, 2.5)}
+      {dot(8, 8, 3, sky, ink)}
+    </>
+  ),
+  "Zoom blur": (
+    <>
+      {line("M1 1L5 5M15 1L11 5M1 15L5 11M15 15L11 11", blue, 2)}
+      {line("M8 1V4M1 8H4M12 8H15M8 12V15", teal)}
+      {dot(8, 8, 3, gold, ink)}
+    </>
+  ),
+  "Surface blur": (
+    <>
+      {shape("M1 2H15V14H1Z", sky)}
+      {shape("M1 11Q5 11 8 7T15 4V14H1Z", teal)}
+      {dot(5, 5, 1.7, paper)}
+    </>
+  ),
+  Median: (
+    <>
+      {shape("M1 2H15V14H1Z", sky)}
+      {line("M4 5V11M12 5V11", blue, 2)}
+      {shape("M6 3H10V13H6Z", gold)}
+    </>
+  ),
+  "Reduce noise": (
+    <>
+      {dot(3, 3, 1.5, red)}
+      {dot(8, 5, 1.5, blue)}
+      {dot(4, 9, 1.5, teal)}
+      {shape("M6 11H15V14H6Z", green)}
+      {line("M10 8L12 6L14 8", ink)}
+    </>
+  ),
+  Glow: (
+    <>
+      {dot(8, 8, 7, "#ffdc99")}
+      {shape("M8 1L10 6L15 8L10 10L8 15L6 10L1 8L6 6Z", paper, orange)}
+    </>
+  ),
+  "Soften portrait": (
+    <>
+      {shape("M1 15Q1 9 8 9T15 15Z", violet)}
+      {dot(8, 5, 4, "#ffd2aa", ink)}
+      {line("M2 2V6M0 4H4", gold)}
+    </>
+  ),
+  "Pencil sketch": (
+    <>
+      {line("M1 14H10L14 12", blue)}
+      {shape("M2 12L4 7L11 1L15 5L8 11Z", gold)}
+      {shape("M2 12L4 7L8 11Z", paper)}
+      {line("M10 3L13 6", red, 2)}
+    </>
+  ),
+  "Ink sketch": (
+    <>
+      {shape("M2 14L4 5L10 2L14 6L11 12Z", sky)}
+      {line("M2 14L8 8M9 2L14 7", ink, 2)}
+      {dot(8, 8, 1.6, ink)}
+    </>
+  ),
+  "Oil painting": (
+    <>
+      {shape("M2 14Q4 11 3 9Q4 5 9 7L10 10Q9 15 2 14Z", orange)}
+      {shape("M7 6L12 1Q15 0 15 4L10 10Z", blue)}
+      {line("M2 14L6 12", red, 2)}
+    </>
+  ),
+  Twist: (
+    <>
+      {dot(8, 8, 7, sky)}
+      {line(
+        "M2 10C-1 2 12 -2 14 7C16 15 4 17 4 9C4 4 12 4 10 9L8 10",
+        violet,
+        2,
+      )}
+    </>
+  ),
+  Bulge: (
+    <>
+      {dot(8, 8, 7, teal, ink)}
+      {line("M8 1Q1 8 8 15Q15 8 8 1M1 8H15", paper, 1)}
+      {dot(5, 4, 1.5, paper)}
+    </>
+  ),
+  "Tile reflection": (
+    <>
+      {shape("M1 3L7 1L15 3V13L7 15L1 13Z", sky)}
+      {shape("M7 1L15 3V13L7 15Z", blue)}
+      {line("M1 9L7 7L15 9", paper)}
+    </>
+  ),
+  "Frosted glass": (
+    <>
+      {shape("M1 1H15V15H1Z", sky)}
+      {line("M8 2V14M3 5L13 11M3 11L13 5", blue, 2)}
+      {dot(8, 8, 2, paper)}
+    </>
+  ),
+  Outline: (
+    <>
+      {shape("M1 14L6 2L15 14Z", gold)}
+      {shape("M5 12L7 7L11 12Z", paper)}
+    </>
+  ),
+  Relief: (
+    <>
+      {shape("M1 13L6 2H10L15 13Z", sky)}
+      {shape("M6 2L10 2L15 13H11Z", violet)}
+      {line("M1 14H15", ink, 2)}
+    </>
+  ),
+  "Ordered dither": (
+    <>
+      {shape("M1 1H15V15H1Z", sky)}
+      {[3, 8, 13].map((x) =>
+        [3, 8, 13].map((y) =>
+          dot(x, y, x === 3 ? 2 : 1.4, (x + y) % 2 ? blue : ink),
+        ),
+      )}
+    </>
+  ),
+  Clouds: (
+    <>
+      {dot(11, 5, 4, gold, orange)}
+      {shape("M4 14C0 14 0 8 4 8C4 2 12 3 12 9C16 9 16 14 12 14Z", sky)}
+    </>
+  ),
+  "Mandelbrot fractal": (
+    <>
+      {shape("M1 1H15V15H1Z", violet)}
+      {dot(10, 8, 4.5, ink)}
+      {dot(4, 8, 2.5, ink)}
+      {dot(8, 3, 1.6, gold)}
+      {dot(8, 13, 1.6, teal)}
     </>
   ),
   "Gaussian blur": (
@@ -599,7 +949,7 @@ const artwork: Record<string, ComponentChildren> = {
 };
 
 export function MenuArtwork({ label }: { label: string }) {
-  const art = label.startsWith("Reopen ") ? (
+  const art = label.startsWith("Repeat ") ? (
     <>
       {artwork[label.slice(7)]}
       <g transform="translate(5 5) scale(.7)">{arrow}</g>

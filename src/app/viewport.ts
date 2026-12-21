@@ -1,12 +1,5 @@
-import {
-  composite,
-  contains,
-  extent,
-  surface,
-  Patch,
-  type Bounds,
-} from "../core/raster";
-import { figure } from "../core/drawing";
+import { composite, contains, extent, surface, Patch } from "../core/raster";
+import { drawPaste, center } from "../core/handles";
 import { outline } from "../core/selection";
 import type { Workspace } from "./workspace";
 
@@ -69,68 +62,31 @@ export function paintScreen(app: Workspace) {
     }
   }
   const replacement =
-    transformed?.layer ?? g?.stroke?.patch.layer ?? app.preview;
+    transformed?.layer ??
+    g?.stroke?.patch.layer ??
+    app.preview ??
+    app.paintDraft()?.patch.layer;
   for (const l of state.layers) {
     const active = l === d.active;
     composite(c, [active && replacement ? replacement : l], region);
     if (!active) continue;
-    if (app.paste?.newLayer)
-      c.drawImage(app.paste.canvas, app.paste.x, app.paste.y);
-    if (
-      !l.visible ||
-      (!transformed &&
-        !app.paste &&
-        !app.curve &&
-        !app.gradient &&
-        (!g || !["shapes", "line", "gradient"].includes(g.mode)))
-    )
-      continue;
+    if (app.paste?.newLayer) drawPaste(c, app.paste, opt.antialias);
+    if (!l.visible || (!transformed && !app.paste)) continue;
     c.save();
     c.globalAlpha = l.opacity;
     c.globalCompositeOperation = l.blend;
     if (transformed && g?.dest) {
       const b = g.dest;
+      if (g.angle) {
+        const mid = center(b);
+        c.translate(mid.x, mid.y);
+        c.rotate(g.angle);
+        c.translate(-mid.x, -mid.y);
+      }
       c.drawImage(transformed.src, b.x, b.y, b.width, b.height);
     }
     if (app.paste && !app.paste.newLayer)
-      c.drawImage(app.paste.canvas, app.paste.x, app.paste.y);
-    if (state.selection && !transformed && !app.paste) {
-      const s = state.selection;
-      c.beginPath();
-      if (s.bits) {
-        for (let y = 0; y < s.height; y++) {
-          for (let x = 0; x < s.width;) {
-            if (!s.bits[y * s.width + x]) {
-              x++;
-              continue;
-            }
-            const left = x++;
-            while (x < s.width && s.bits[y * s.width + x]) x++;
-            c.rect(s.x + left, s.y + y, x - left, 1);
-          }
-        }
-      } else c.rect(s.x, s.y, s.width, s.height);
-      c.clip();
-    }
-    if (app.gradient) figure(c, app.gradient, opt, w, h);
-    else if (app.curve) figure(c, app.curve, opt, w, h);
-    else if (
-      g &&
-      g.points.length > 1 &&
-      ["shapes", "line", "gradient"].includes(g.mode)
-    )
-      figure(
-        c,
-        {
-          kind: g.mode,
-          points: g.points,
-          ellipse: g.ellipse,
-          reverse: g.reverse,
-        },
-        opt,
-        w,
-        h,
-      );
+      drawPaste(c, app.paste, opt.antialias);
     c.restore();
   }
   if (app.grid && z >= 4) {
@@ -164,19 +120,24 @@ export function paintScreen(app: Workspace) {
     c.stroke(path);
     c.restore();
   }
-  function box(b: Bounds) {
+  const dots = app.handles;
+  if (app.paste || app.shape || g?.dest) {
     const path = new Path2D();
-    path.rect(b.x, b.y, b.width, b.height);
+    if (g?.mode === "rotate" && state.selection) {
+      const mid = center(state.selection);
+      const transform = new DOMMatrix()
+        .translate(mid.x, mid.y)
+        .rotate(((g.angle ?? 0) * 180) / Math.PI)
+        .translate(-mid.x, -mid.y);
+      path.addPath(outline(state.selection), transform);
+    } else if (dots.length === 9) {
+      for (const i of [0, 1, 3, 2]) path.lineTo(dots[i].x, dots[i].y);
+      path.closePath();
+    } else if (g?.dest)
+      path.rect(g.dest.x, g.dest.y, g.dest.width, g.dest.height);
     ants(path);
   }
-  if (app.paste)
-    box({
-      ...app.paste,
-      width: app.paste.canvas.width,
-      height: app.paste.canvas.height,
-    });
-  else if (g?.dest) box(g.dest);
-  else {
+  if (!app.paste && !g?.dest) {
     if (state.selection) ants(outline(state.selection));
     if (
       g &&
@@ -206,15 +167,28 @@ export function paintScreen(app: Workspace) {
       for (const p of app.gradient?.points ?? g!.points) path.lineTo(p.x, p.y);
       ants(path);
     }
-    for (const p of app.handles) {
-      c.beginPath();
-      c.arc(p.x, p.y, 4.5 / z, 0, 2 * Math.PI);
-      c.fillStyle = "white";
-      c.fill();
-      c.strokeStyle = "#226bc1";
-      c.lineWidth = 1.5 / z;
-      c.stroke();
+  }
+  if (dots.length === 9 || (app.curve && dots.length === 4)) {
+    const path = new Path2D();
+    for (const [a, b] of dots.length === 9
+      ? [[4, 8]]
+      : [
+          [0, 1],
+          [2, 3],
+        ]) {
+      path.moveTo(dots[a].x, dots[a].y);
+      path.lineTo(dots[b].x, dots[b].y);
     }
+    ants(path);
+  }
+  for (const p of dots) {
+    c.beginPath();
+    c.arc(p.x, p.y, 4.5 / z, 0, 2 * Math.PI);
+    c.fillStyle = p === dots[8] ? "#80dacc" : "white";
+    c.fill();
+    c.strokeStyle = "#226bc1";
+    c.lineWidth = 1.5 / z;
+    c.stroke();
   }
   if (hover && contains(extent(state), hover.x, hover.y) && !app.paste) {
     if (app.stroke) {
@@ -268,4 +242,43 @@ export function paintScreen(app: Workspace) {
     }
   }
   c.restore();
+
+  if (app.prefs.rulers) {
+    const unit = 10 ** Math.floor(Math.log10(62 / z));
+    const step =
+      [1, 2, 5, 10].map((v) => v * unit).find((v) => v * z >= 62) ?? unit * 10;
+    const dark = app.prefs.dark;
+    function axis(origin: number, length: number, sign = 1) {
+      c.fillStyle = dark ? "#253043" : "#f4f7fb";
+      c.fillRect(0, 0, length, 20);
+      c.fillStyle = dark ? "#cbd6e8" : "#42536a";
+      c.font = "10px monospace";
+      for (
+        let i = Math.floor(-origin / z / step);
+        origin + i * step * z < length;
+        i++
+      ) {
+        const x = origin + i * step * z;
+        c.fillText(String(Math.round(sign * i * step)), x + 3, 11);
+        for (let j = 0; j < 5; j++)
+          c.fillRect(
+            Math.round(x + (j * step * z) / 5),
+            j ? 16 : 7,
+            1,
+            j ? 4 : 13,
+          );
+      }
+    }
+    c.save();
+    axis(ox, width);
+    c.translate(0, height);
+    c.rotate(-Math.PI / 2);
+    axis(height - oy, height, -1);
+    c.restore();
+    c.fillStyle = dark ? "#253043" : "#f4f7fb";
+    c.fillRect(0, 0, 20, 20);
+    c.fillStyle = dark ? "white" : "#42536a";
+    c.font = "10px monospace";
+    c.fillText("px", 4, 13);
+  }
 }
